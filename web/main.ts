@@ -1,0 +1,639 @@
+import { EditorState, Compartment, Transaction, Prec } from '@codemirror/state'
+import {
+  EditorView,
+  keymap,
+  drawSelection,
+  dropCursor,
+  rectangularSelection,
+  lineNumbers,
+  highlightActiveLine,
+  placeholder
+} from '@codemirror/view'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { languages } from '@codemirror/language-data'
+import {
+  syntaxTree,
+  foldGutter,
+  foldKeymap,
+  syntaxHighlighting,
+  HighlightStyle,
+  indentOnInput,
+  bracketMatching
+} from '@codemirror/language'
+import { tags } from '@lezer/highlight'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { openSearchPanel, searchKeymap, search } from '@codemirror/search'
+import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
+import {
+  createElement,
+  ListTree,
+  Search,
+  Plus,
+  Settings2,
+  Bold,
+  Italic,
+  Code,
+  Strikethrough,
+  Link,
+  Highlighter,
+  Heading1,
+  Heading2,
+  Heading3,
+  List,
+  ListOrdered,
+  ListChecks,
+  Quote,
+  SquareCode,
+  Table,
+  Minus,
+  Sigma,
+  Image,
+  Focus,
+  Type,
+  Moon,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Columns2,
+  Rows2,
+  Trash2,
+  Copy,
+  ArrowLeft,
+  ArrowRight,
+  FileCode2,
+  ScanLine,
+  BookOpen,
+  Printer
+} from 'lucide'
+import { assets, attached } from './assets'
+import { syncScroll } from './split'
+import { editing, format, tableAt } from './commands'
+import { liveMode, enhance } from './live'
+import { render } from './render'
+import 'katex/dist/katex.min.css'
+import '@radix-ui/colors/slate.css'
+import '@radix-ui/colors/slate-dark.css'
+import '@radix-ui/colors/teal.css'
+import '@radix-ui/colors/teal-dark.css'
+import '@radix-ui/colors/amber.css'
+import '@radix-ui/colors/amber-dark.css'
+import '@radix-ui/colors/violet.css'
+import '@radix-ui/colors/violet-dark.css'
+import './render.css'
+import './style.css'
+
+type Message = {
+  id: string
+  prefs?: string
+  type: string
+  text: string
+  generation: number
+  accepted: number
+  dark: boolean
+  readonly: boolean
+  path: string
+  data: string
+  name: string
+}
+declare global {
+  interface Window {
+    inkView: EditorView
+    hostPost?: (event: Record<string, unknown>) => void
+    receive: (message: Message) => void
+  }
+}
+const $ = (s: string) => document.querySelector<HTMLElement>(s)!
+const article = $('article'),
+  outline = $('aside'),
+  menu = $('#menu'),
+  bar = $('#bar'),
+  status = $('#status')
+let view: EditorView,
+  mode = 'write',
+  seq = 0,
+  generation = 0,
+  pending: Message | undefined
+let slash = -1,
+  menuIndex = 0,
+  timer = 0,
+  paint = 0,
+  dismiss = 0,
+  large = false
+const layout = new Compartment(),
+  writable = new Compartment(),
+  parser = new Compartment()
+const syntax = [
+  markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }),
+  bracketMatching(),
+  indentOnInput(),
+  autocompletion()
+]
+const light = HighlightStyle.define([
+  { tag: [tags.keyword, tags.tagName, tags.bool], color: 'var(--violet-11)' },
+  { tag: [tags.string, tags.url, tags.special(tags.string)], color: 'var(--teal-11)' },
+  { tag: [tags.number, tags.attributeName, tags.typeName], color: 'var(--amber-11)' },
+  { tag: [tags.comment, tags.processingInstruction, tags.meta], color: 'var(--muted)' },
+  { tag: [tags.heading, tags.strong], fontWeight: '650' },
+  { tag: tags.emphasis, fontStyle: 'italic' }
+])
+const icons: Record<string, typeof Bold> = {
+  outline: ListTree,
+  search: Search,
+  insert: Plus,
+  options: Settings2,
+  bold: Bold,
+  italic: Italic,
+  code: Code,
+  strike: Strikethrough,
+  link: Link,
+  highlight: Highlighter,
+  h1: Heading1,
+  h2: Heading2,
+  h3: Heading3,
+  bullet: List,
+  ordered: ListOrdered,
+  task: ListChecks,
+  quote: Quote,
+  fence: SquareCode,
+  table: Table,
+  rule: Minus,
+  math: Sigma,
+  image: Image,
+  focus: Focus,
+  serif: Type,
+  dark: Moon,
+  alignLeft: AlignLeft,
+  alignCenter: AlignCenter,
+  alignRight: AlignRight,
+  addRow: Rows2,
+  addColumn: Columns2,
+  deleteRow: Trash2,
+  deleteColumn: Trash2,
+  duplicate: Copy,
+  moveColumnLeft: ArrowLeft,
+  moveColumnRight: ArrowRight,
+  native: SquareCode,
+  html: FileCode2,
+  typewriter: ScanLine,
+  wide: BookOpen,
+  print: Printer
+}
+const labels: Record<string, string> = {
+  bold: '加粗',
+  italic: '斜体',
+  code: '行内代码',
+  strike: '删除线',
+  link: '链接',
+  highlight: '高亮',
+  h1: '一级标题',
+  h2: '二级标题',
+  h3: '三级标题',
+  bullet: '无序列表',
+  ordered: '有序列表',
+  task: '任务列表',
+  quote: '引用',
+  fence: '代码块',
+  table: '表格',
+  rule: '分隔线',
+  math: '公式',
+  image: '图片',
+  focus: '专注模式',
+  serif: '衬线字体',
+  dark: '深色模式',
+  alignLeft: '左对齐',
+  alignCenter: '居中',
+  alignRight: '右对齐',
+  addRow: '插入行',
+  addColumn: '插入列',
+  deleteRow: '删除行',
+  deleteColumn: '删除列',
+  duplicate: '复制当前行',
+  moveColumnLeft: '左移列',
+  moveColumnRight: '右移列',
+  native: '在 IDE 中编辑',
+  html: '复制为 HTML',
+  typewriter: '打字机模式',
+  wide: '宽版',
+  print: '打印'
+}
+const inserts = 'h1 h2 h3 bullet ordered task quote fence table math image rule link'.split(' ')
+const options = 'dark serif wide focus typewriter native html print'.split(' ')
+const tableActions =
+  'addRow addColumn alignLeft alignCenter alignRight moveColumnLeft moveColumnRight deleteRow deleteColumn'.split(
+    ' '
+  )
+for (const btn of document.querySelectorAll<HTMLButtonElement>('header [data-act]')) {
+  btn.append(createElement(icons[btn.dataset.act!]))
+  btn.setAttribute('aria-label', btn.title)
+}
+function buttons(target: HTMLElement, list: string[]) {
+  target.replaceChildren()
+  for (const key of list) {
+    const b = document.createElement('button')
+    b.dataset.act = key
+    b.title = labels[key]
+    b.setAttribute('aria-label', labels[key])
+    b.append(createElement(icons[key]))
+    if (target === menu) {
+      b.append(labels[key])
+      if (document.body.classList.contains(key)) b.classList.add('checked')
+    }
+    target.append(b)
+  }
+}
+function notice(text: string) {
+  status.textContent = text
+  clearTimeout(dismiss)
+  dismiss = window.setTimeout(() => {
+    status.textContent = ''
+  }, 2400)
+}
+function place(el: HTMLElement, x: number, y: number, above = false) {
+  el.hidden = false
+  el.style.left = Math.max(6, Math.min(innerWidth - el.offsetWidth - 6, x)) + 'px'
+  const top = above && y > el.offsetHeight + 10 ? y - el.offsetHeight - 6 : y + 6
+  el.style.top = Math.max(4, Math.min(innerHeight - el.offsetHeight - 6, top)) + 'px'
+}
+function showMenu(kind: string, start = -1) {
+  bar.hidden = true
+  slash = start
+  buttons(menu, kind === 'options' ? options : inserts)
+  const b = $('[data-act="' + kind + '"]').getBoundingClientRect()
+  const pos = start < 0 ? b : view.coordsAtPos(start) || b
+  place(menu, start < 0 ? pos.right - 180 : pos.left, pos.bottom)
+  menuIndex = 0
+  menu.firstElementChild?.classList.add('selected')
+  menu.scrollTop = 0
+}
+function refreshBar() {
+  bar.hidden = true
+  if (!view.hasFocus || !menu.hidden || view.composing || view.state.readOnly || large) return
+  const { head, empty } = view.state.selection.main
+  const table = tableAt(view.state)
+  if (empty && !table) return
+  const p = view.coordsAtPos(head)
+  if (!p || p.top < 40 || p.top > innerHeight - 24) return
+  buttons(bar, table ? tableActions : ['bold', 'italic', 'strike', 'code', 'highlight', 'link'])
+  bar.classList.toggle('tableTools', !!table)
+  if (table) bar.hidden = false
+  else place(bar, p.left - bar.childElementCount * 15, p.top, true)
+}
+
+function setMode(next: string) {
+  if (view.composing) return
+  bar.hidden = true
+  mode = next
+  document.body.dataset.mode = mode
+  document
+    .querySelectorAll<HTMLElement>('nav [data-mode]')
+    .forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.mode === mode)))
+  const raw = mode === 'source' || mode === 'split'
+  article.hidden = mode !== 'split'
+  const scroll = view.scrollSnapshot()
+  view.dispatch({
+    effects: [
+      parser.reconfigure(large && raw ? [] : syntax),
+      layout.reconfigure(raw ? [lineNumbers(), foldGutter()] : liveMode(mode === 'live')),
+      scroll
+    ]
+  })
+  if (mode === 'split') preview()
+  else article.replaceChildren()
+  view.requestMeasure()
+}
+function preview() {
+  if (mode !== 'split') return
+  if (view.state.doc.length > 1500000) {
+    article.textContent = '文档过大，请使用书写或源码模式。'
+    return
+  }
+  const top = article.scrollTop
+  article.innerHTML = render(view.state.doc.toString())
+  enhance(article)
+  article.scrollTop = top
+}
+function jump(anchor: number) {
+  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+  view.focus()
+}
+function toc() {
+  if (outline.hidden) return
+  outline.replaceChildren()
+  let fence = ''
+  for (let i = 1; i <= view.state.doc.lines; i++) {
+    const row = view.state.doc.line(i)
+    const marker = row.text.match(/^ {0,3}(`{3,}|~{3,})/)
+    if (marker) fence = fence ? (marker[1].startsWith(fence) ? '' : fence) : marker[1]
+    const m = !fence && row.text.match(/^ {0,3}(#{1,6})\s+(.+)/)
+    if (!m) continue
+    const b = document.createElement('button')
+    b.textContent = m[2].replace(/\s+#+$/, '')
+    b.style.paddingLeft = m[1].length * 12 + 'px'
+    b.title = b.textContent
+    b.onclick = () => jump(Math.min(row.from, view.state.doc.length))
+    outline.append(b)
+  }
+  if (!outline.childElementCount) outline.textContent = '暂无标题'
+}
+function details() {
+  if (!large) {
+    const count =
+      view.state.doc
+        .toString()
+        .match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{Script=Latin}\p{N}]+/gu)?.length || 0
+    $('#counter').textContent = count.toLocaleString() + ' 字　' + Math.max(1, Math.ceil(count / 400)) + ' 分钟'
+  } else $('#counter').textContent = view.state.doc.lines.toLocaleString() + ' 行'
+  toc()
+  preview()
+}
+
+function action(key: string) {
+  const start = slash
+  slash = -1
+  menu.hidden = bar.hidden = true
+  if (key === 'insert' && view.state.readOnly) {
+    notice('此文档为只读')
+    return
+  }
+  if (key === 'insert' || key === 'options') {
+    showMenu(key)
+    return
+  }
+  if (key === 'search') {
+    openSearchPanel(view)
+    return
+  }
+  if (key === 'outline') {
+    outline.hidden = !outline.hidden
+    $('[data-act="outline"]').setAttribute('aria-pressed', String(!outline.hidden))
+    toc()
+  } else if (key === 'reload' && pending) {
+    const snapshot = pending
+    pending = undefined
+    $('#conflict').hidden = true
+    init(snapshot)
+    return
+  } else if (key === 'copyDraft' || key === 'html') {
+    const text = view.state.doc.toString()
+    const value = key === 'html' ? render(text) : text
+    const ta = document.createElement('textarea')
+    ta.value = value
+    document.body.append(ta)
+    ta.select()
+    notice(document.execCommand('copy') ? '已复制' : '复制失败，请手动选择文本')
+    ta.remove()
+  } else if (key === 'native') {
+    window.hostPost?.({ type: 'native', offset: view.state.selection.main.head })
+    return
+  } else if (key === 'print') {
+    const previous = mode
+    setMode('split')
+    window.print()
+    setMode(previous)
+  } else if (options.includes(key)) {
+    document.body.classList.toggle(key)
+    window.hostPost?.({
+      type: 'prefs',
+      value: options
+        .slice(0, 5)
+        .map((k) => (document.body.classList.contains(k) ? '1' : '0'))
+        .join('')
+    })
+    view.requestMeasure()
+  } else {
+    if (start >= 0 && view.state.sliceDoc(start, start + 1) === '/')
+      view.dispatch({ changes: { from: start, to: start + 1 } })
+    format(view, key)
+  }
+  view.focus()
+}
+
+document.addEventListener('mousedown', (e) => {
+  const t = e.target as HTMLElement
+  if (t.closest('button[data-act],button[data-mode]')) e.preventDefault()
+  if (!t.closest('#menu')) {
+    menu.hidden = true
+    slash = -1
+  }
+})
+document.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement
+  const btn = t.closest<HTMLElement>('button')
+  if (btn?.dataset.mode) {
+    setMode(btn.dataset.mode)
+    view.focus()
+  }
+  if (btn?.dataset.act) action(btn.dataset.act)
+  const link = t.closest<HTMLElement>('a,[data-link]')
+  if (!link || (link.dataset.link && !e.ctrlKey && !e.metaKey)) return
+  e.preventDefault()
+  const href = link.dataset.link || link.getAttribute('href')
+  if (!href) return
+  try {
+    if (href.startsWith('#')) {
+      const id = decodeURIComponent(href.slice(1))
+      const section = document.getElementById(id) || document.getElementById('ink-h-' + id)
+      if (section) section.scrollIntoView()
+      else
+        for (let n = 1; n <= view.state.doc.lines; n++) {
+          const row = view.state.doc.line(n)
+          const heading = row.text.match(/^#{1,6}\s+(.+)/)?.[1]
+          if (
+            heading &&
+            heading
+              .trim()
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}_\s-]/gu, '')
+              .replace(/\s+/g, '-') === id.toLowerCase()
+          ) {
+            jump(row.from)
+            break
+          }
+        }
+    } else if (e.isTrusted)
+      window.hostPost?.({
+        type: 'open',
+        href: /^https?:/i.test(href) ? href : decodeURIComponent(href.split('#')[0])
+      })
+  } catch {
+    notice('链接格式无效')
+  }
+})
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.isComposing || view?.composing) return
+    if (e.key === 'Escape') {
+      menu.hidden = bar.hidden = true
+      slash = -1
+      return
+    }
+    if (menu.hidden) return
+    const items = Array.from(menu.querySelectorAll('button'))
+    if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Enter') {
+        action(items[menuIndex].dataset.act!)
+        return
+      }
+      items[menuIndex].classList.remove('selected')
+      menuIndex = (menuIndex + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+      items[menuIndex].classList.add('selected')
+      items[menuIndex].scrollIntoView({ block: 'nearest' })
+    } else {
+      menu.hidden = true
+      slash = -1
+    }
+  },
+  true
+)
+
+// IDE 模式只有一份撤销历史。独立浏览器回归测试使用 CodeMirror 的历史记录。
+function init(m: Message) {
+  if (view) view.destroy()
+  clearTimeout(timer)
+  cancelAnimationFrame(paint)
+  seq = m.accepted
+  generation = m.generation
+  large = m.text.length > 500000
+  document.body.classList.toggle('dark', m.dark)
+  if (m.prefs) options.slice(0, 5).forEach((k, i) => document.body.classList.toggle(k, m.prefs![i] === '1'))
+  if (large) mode = 'source'
+  const hostKeys = ['Mod-z', 'Mod-Shift-z', 'Mod-y', 'Mod-s'].map((key, i) => ({
+    key,
+    run: () => {
+      window.hostPost?.({ type: ['undo', 'redo', 'redo', 'save'][i] })
+      return true
+    }
+  }))
+  view = window.inkView = new EditorView({
+    parent: $('#editor'),
+    state: EditorState.create({
+      doc: m.text,
+      extensions: [
+        writable.of(EditorState.readOnly.of(m.readonly)),
+        EditorState.allowMultipleSelections.of(true),
+        EditorState.changeFilter.of((tr) => !tr.startState.readOnly || tr.isUserEvent('sync')),
+        EditorState.phrases.of({
+          Find: '查找',
+          Replace: '替换',
+          next: '下一处',
+          previous: '上一处',
+          all: '全部',
+          'match case': '区分大小写',
+          regexp: '正则',
+          'by word': '全词',
+          replace: '替换',
+          'replace all': '全部替换',
+          close: '关闭'
+        }),
+        EditorView.lineWrapping,
+        highlightActiveLine(),
+        drawSelection(),
+        dropCursor(),
+        rectangularSelection(),
+        placeholder('开始书写…'),
+        assets,
+        editing,
+        layout.of([]),
+        parser.of(large ? [] : syntax),
+        syntaxHighlighting(light),
+        search({ top: true }),
+        window.hostPost ? Prec.highest(keymap.of(hostKeys)) : [history(), keymap.of(historyKeymap)],
+        keymap.of([...completionKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap]),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) {
+            if (window.hostPost && !pending && !u.transactions.some((t) => t.isUserEvent('sync'))) {
+              const changes: [number, number, string][] = []
+              u.changes.iterChanges((a, b, _c, _d, insert) => changes.push([a, b, insert.toString()]))
+              window.hostPost({
+                type: 'edit',
+                seq: ++seq,
+                generation,
+                length: u.startState.doc.length,
+                changes,
+                typing: u.transactions.every((t) => t.isUserEvent('input.type') || t.isUserEvent('delete.backward'))
+              })
+            }
+            large = u.state.doc.length > 500000
+            clearTimeout(timer)
+            timer = window.setTimeout(details, 180)
+            const line = u.state.doc.lineAt(u.state.selection.main.head)
+            if (!u.view.composing && line.text === '/' && u.transactions.some((t) => t.isUserEvent('input.type'))) {
+              let node = syntaxTree(u.state).resolve(line.from, 1)
+              while (node.parent && !['FencedCode', 'CodeBlock', 'HTMLBlock'].includes(node.name))
+                node = node.parent
+              if (!node.parent)
+                requestAnimationFrame(() => {
+                  if (
+                    view.state.doc.lineAt(view.state.selection.main.head).text === '/' &&
+                    view.state.selection.main.head === line.to
+                  )
+                    showMenu('insert', line.from)
+                })
+            }
+          }
+          if (!u.docChanged && !u.selectionSet) return
+          cancelAnimationFrame(paint)
+          paint = requestAnimationFrame(() => {
+            const sel = view.state.selection.main
+            const line = view.state.doc.lineAt(sel.head)
+            $('#position').textContent =
+              (view.state.readOnly ? '只读　' : '') + '行 ' + line.number + '　列 ' + (sel.head - line.from + 1)
+            if (document.body.classList.contains('typewriter') && !view.composing)
+              view.dispatch({ effects: EditorView.scrollIntoView(sel.head, { y: 'center' }) })
+            refreshBar()
+          })
+        })
+      ]
+    })
+  })
+  setMode(mode)
+  details()
+  const title = mode === 'write' && m.text.match(/^#{1,6} /)
+  view.dispatch({ selection: { anchor: title ? title[0].length : 0 } })
+  view.focus()
+  syncScroll(view, article)
+}
+
+window.receive = (m) => {
+  if (m.type === 'init') {
+    init(m)
+    return
+  }
+  if (m.type === 'attached') {
+    attached(view, m.id, m.path)
+    return
+  }
+  if (m.type === 'image') {
+    for (const img of document.querySelectorAll<HTMLImageElement>('img[data-local]'))
+      if (img.dataset.local === m.path) img.src = m.data
+  }
+  if (m.type !== 'sync') return
+  // 在尚未确认的本地输入与宿主版本冲突时保留草稿，禁止旧补丁覆盖新文件。
+  if (pending || m.accepted !== seq) {
+    pending = m
+    $('#conflict').hidden = false
+    view.dispatch({ effects: writable.reconfigure(EditorState.readOnly.of(true)) })
+    return
+  }
+  generation = m.generation
+  const old = view.state.doc.toString()
+  let from = 0,
+    end = old.length,
+    next = m.text.length
+  while (from < end && from < next && old[from] === m.text[from]) from++
+  while (end > from && next > from && old[end - 1] === m.text[next - 1]) {
+    end--
+    next--
+  }
+  const changes = view.state.changes({ from, to: end, insert: m.text.slice(from, next) })
+  view.dispatch({
+    changes,
+    selection: view.state.selection.map(changes, 1),
+    annotations: Transaction.userEvent.of('sync'),
+    effects: writable.reconfigure(EditorState.readOnly.of(m.readonly))
+  })
+}
+window.hostPost?.({ type: 'ready' })

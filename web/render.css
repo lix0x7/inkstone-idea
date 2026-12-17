@@ -1,0 +1,237 @@
+/* Radix 亮暗色板，文档字号和正文字体由编辑器统一管理。 */
+.prose {
+  --ink-leaf: #2a7e3b;
+  --ink-gold: #ab6400;
+  --ink-violet: #6550b9;
+  --ink-red: #ce2c31;
+  --ink-mark: #ffee9c;
+  color: var(--ink);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+body.dark .prose {
+  --ink-leaf: #71d083;
+  --ink-gold: #ffca16;
+  --ink-violet: #baa7ff;
+  --ink-red: #ff9592;
+  --ink-mark: #3f2700;
+}
+.prose :where(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  margin: 1.4em 0 0.5em;
+  scroll-margin-block-start: 1.5em;
+}
+.prose h1 {
+  font-size: 1.75em;
+}
+.prose h2 {
+  font-size: 1.35em;
+}
+.prose h3 {
+  font-size: 1.125em;
+}
+.prose :where(h4, h5, h6) {
+  font-size: 1em;
+}
+.prose :where(h5, h6, caption, figcaption, small, .ink-meta) {
+  color: var(--muted);
+}
+.prose :where(p, blockquote, ul, ol, dl, pre, figure, table, details, .ink-toc) {
+  margin: 0.85em 0;
+}
+.prose > :first-child,
+.prose :where(blockquote, li, dd) > :first-child {
+  margin-block-start: 0;
+}
+.prose > :last-child,
+.prose :where(blockquote, li, dd) > :last-child {
+  margin-block-end: 0;
+}
+.prose :where(ul, ol) {
+  padding-inline-start: 1.7em;
+}
+.prose li :where(ul, ol, p) {
+  margin-block: 0.18em;
+}
+.prose li::marker {
+  color: var(--muted);
+}
+.prose .task-list-item {
+  list-style: none;
+}
+.prose input[type='checkbox'] {
+  margin: 0 0.35em 0 -1.52em;
+  vertical-align: -0.13em;
+  width: 1em;
+  height: 1em;
+  font: inherit;
+  accent-color: var(--accent);
+}
+.prose :where(strong, b, dt, summary, th) {
+  font-weight: 625;
+}
+.prose dd {
+  margin-inline-start: 1.75em;
+}
+.prose summary {
+  cursor: pointer;
+}
+.prose summary::marker {
+  color: var(--muted);
+}
+.prose :where(a[href], .ink-label) {
+  color: var(--accent);
+}
+.prose a[href] {
+  cursor: pointer;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 0.5px;
+}
+.prose :where(a.ink-wiki, .ink-toc a) {
+  text-decoration: none;
+}
+.prose :where(a.ink-wiki, .ink-toc a):hover {
+  text-decoration: underline;
+}
+.prose .ink-toc a {
+  display: block;
+}
+.prose mark {
+  color: inherit;
+  background: var(--ink-mark);
+}
+.prose hr {
+  margin-block: 1.7em;
+  border: 0;
+  border-top: 0.5px solid var(--line);
+}
+.prose blockquote {
+  color: var(--muted);
+  padding-inline-start: 1.1em;
+  border-inline-start: 0.5px solid var(--line);
+}
+.prose .ink-callout {
+  background: var(--soft);
+  border: 0;
+  padding: 0.8em 1em;
+  color: var(--ink);
+}
+.prose .ink-label {
+  display: block;
+  letter-spacing: 0.05em;
+}
+.prose :where(.ink-warning, .ink-attention) .ink-label {
+  color: var(--ink-gold);
+}
+.prose :where(.ink-danger, .ink-caution, .ink-error) .ink-label {
+  color: var(--ink-red);
+}
+.prose :where(.ink-tip, .ink-success) .ink-label {
+  color: var(--ink-leaf);
+}
+.prose .ink-important .ink-label {
+  color: var(--ink-violet);
+}
+
+/* 表格保留块内滚动，避免宽代码或合并单元格撑开整页。 */
+.prose table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.prose :where(th, td) {
+  min-width: 5em;
+  padding: 0.4em 0.8em;
+  border: 0.5px solid var(--line);
+  vertical-align: baseline;
+}
+.prose th {
+  background: var(--soft);
+}
+.prose th:not([align]):not([style]) {
+  text-align: start;
+}
+.prose :where(img, svg) {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+.prose .ink-graph {
+  display: block;
+  margin-inline: auto;
+}
+.prose :where(img:not([src]), .footnotes) {
+  color: var(--muted);
+}
+.prose :where(.katex-display, pre) {
+  overflow: auto;
+  max-width: 100%;
+}
+.prose .katex-display {
+  padding-block: 0.25em;
+}
+.prose :where(pre, code, kbd, samp) {
+  font-family: var(--code-font);
+  tab-size: 4;
+}
+.prose :where(code, kbd, samp) {
+  background: var(--soft);
+  padding: 0.1em 0.32em;
+  border-radius: 3px;
+}
+.prose kbd {
+  border: 0.5px solid var(--line);
+}
+.prose pre {
+  white-space: pre;
+  line-height: 1.55;
+  background: var(--soft);
+  border-radius: 5px;
+  padding: 0.9em 1.1em;
+}
+.prose pre code {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.prose :where(.hljs-comment, .hljs-meta, .hljs-quote) {
+  color: var(--muted);
+}
+.prose :where(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-tag) {
+  color: var(--ink-violet);
+}
+.prose :where(.hljs-string, .hljs-regexp, .hljs-addition) {
+  color: var(--ink-leaf);
+}
+.prose :where(.hljs-number, .hljs-variable, .hljs-deletion) {
+  color: var(--ink-red);
+}
+.prose :where(.hljs-name, .hljs-title, .hljs-attr, .hljs-built_in) {
+  color: var(--accent);
+}
+.prose :where(.hljs-type, .hljs-symbol, .hljs-attribute) {
+  color: var(--ink-gold);
+}
+
+@media print {
+  .prose :where(figure, table, img, pre, blockquote) {
+    break-inside: avoid;
+  }
+  .prose pre {
+    white-space: pre-wrap;
+  }
+  .prose :where(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+}
+.prose summary.ink-label {
+  display: list-item;
+  letter-spacing: normal;
+}
+.prose details > :last-child {
+  margin-bottom: 0;
+}

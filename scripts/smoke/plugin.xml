@@ -1,0 +1,10 @@
+<idea-plugin>
+  <id>dev.inkstone.smoke</id>
+  <name>Inkstone local test</name>
+  <version>1</version>
+  <vendor>Inkstone</vendor>
+  <depends>dev.inkstone.markdown</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.inkstone.smoke.Smoke"/>
+  </extensions>
+</idea-plugin>

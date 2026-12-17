@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-INKSTONE_NONCE'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Inkstone</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+ <div class="left"><button data-act="outline" title="文档大纲"></button><button data-act="search" title="查找与替换"></button></div>
+ <nav aria-label="编辑模式"><button data-mode="write">书写</button><button data-mode="live">实时</button><button data-mode="source">源码</button><button data-mode="split">分屏</button></nav>
+ <div class="right"><button data-act="insert" title="插入"></button><button data-act="options" title="显示与排版"></button></div>
+</header>
+<div id="conflict" hidden>文档已在其他位置更改，当前草稿暂停同步。<button data-act="copyDraft">复制草稿</button><button data-act="reload">载入 IDE 版本</button></div>
+<main><aside hidden></aside><div id="editor"></div><article class="prose" hidden></article></main>
+<footer><span id="counter"></span><span id="status"></span><span id="position"></span></footer>
+<div id="menu" role="menu" hidden></div><div id="bar" hidden></div>
+<script nonce="INKSTONE_NONCE">/*INKSTONE_BRIDGE*/
+/*APP*/</script>
+</body></html>

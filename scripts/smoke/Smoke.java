@@ -1,0 +1,304 @@
+package dev.inkstone.smoke;
+
+import com.google.gson.*;
+import com.intellij.openapi.application.ApplicationInfo;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.command.undo.UndoManager;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.*;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.startup.StartupActivity;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.ui.jcef.JBCefBrowser;
+import org.cef.browser.CefDevToolsClient;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+
+public final class Smoke implements StartupActivity.DumbAware {
+    private final StringBuilder log = new StringBuilder();
+    private final Gson gson = new Gson();
+    private CefDevToolsClient client;
+    private Document doc;
+    private FileEditor editor;
+
+    // 路径校验避免测试操作触达用户的 IDE 或项目。
+    @Override public void runActivity(Project project) {
+        String root = System.getProperty("inkstone.smoke");
+        if (root == null || !(root + "/project").equals(project.getBasePath())
+            || !(root + "/config").equals(PathManager.getConfigPath())
+            || !(root + "/system").equals(PathManager.getSystemPath())) return;
+        var app = ApplicationManager.getApplication();
+        app.executeOnPooledThread(() -> {
+            Path dir = Path.of(root);
+            try {
+                log.append(ApplicationInfo.getInstance().getBuild()).append('\n');
+                run(project, dir);
+                log.append("PASS\n");
+            } catch (Throwable error) {
+                error.printStackTrace();
+                log.append("FAIL: ").append(error).append('\n');
+            } finally {
+                try {
+                    Path report = Files.writeString(dir.resolve("result.tmp"), log);
+                    Files.move(report, dir.resolve("result.txt"));
+                } catch (Exception ex) { ex.printStackTrace(); }
+                app.invokeLater(() -> app.exit(true, true, false));
+            }
+        });
+    }
+
+    private void run(Project project, Path dir) throws Exception {
+        Path path = dir.resolve("project/Example.md");
+        String bytes = Files.readString(path);
+        String original = bytes.replace("\r\n", "\n");
+        var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+        var app = ApplicationManager.getApplication();
+        var manager = FileEditorManager.getInstance(project);
+        var files = FileDocumentManager.getInstance();
+        app.invokeAndWait(() -> {
+            manager.openFile(file, true);
+            editor = manager.getSelectedEditor(file);
+            doc = files.getDocument(file);
+        });
+        log.append("Default editor: ").append(editor.getClass().getName()).append('\n');
+        var field = editor.getClass().getDeclaredField("browser");
+        field.setAccessible(true);
+        var browser = (JBCefBrowser) field.get(editor);
+        await("JCEF created", browser::isCefBrowserCreated);
+        client = browser.getCefBrowser().getDevToolsClient();
+        // 浏览器创建后先有一个空白页，异步加载编辑器时该页的执行上下文会被销毁。
+        await("Page loaded", () -> {
+            try { return js("document.readyState === 'complete' && !!window.inkView").getAsBoolean(); }
+            catch (ExecutionException ex) {
+                if (ex.getMessage().contains("Inspected target navigated or closed")) return false;
+                throw ex;
+            }
+        });
+        verify("Initial source", original);
+        check(!editor.isModified() && bytes.equals(Files.readString(path)), "No changes on open");
+        await("Table rendered", () -> js("!!document.querySelector('#editor table')").getAsBoolean());
+        capture(dir, "write");
+
+        // 通过当前 JCEF 实例的输入通道编辑，校验整个文档，包含未知标记和末尾换行。
+        int caret = original.indexOf("搜索");
+        js("inkView.focus(); inkView.dispatch({selection:{anchor:" + caret + "}}); true");
+        call("Input.imeSetComposition", "{\"text\":\"quanwen\",\"selectionStart\":7,\"selectionEnd\":7}");
+        await("Chromium IME composition", () -> js("inkView.composing").getAsBoolean());
+        call("Input.insertText", "{\"text\":\"全文\"}");
+        String edited = original.replace("本地搜索", "本地全文搜索");
+        String saved = bytes.replace("本地搜索", "本地全文搜索");
+        verify("Input inside bold", edited);
+        js("hostPost({type:'save'}); true");
+        await("IDE save, CRLF and no final line break preserved", () -> saved.equals(Files.readString(path)));
+        var undo = UndoManager.getInstance(project);
+        app.invokeAndWait(() -> undo.undo(editor));
+        verify("IDE undo", original);
+        app.invokeAndWait(() -> undo.redo(editor));
+        verify("IDE redo", edited);
+        app.invokeAndWait(() -> files.saveDocument(doc));
+        check(saved.equals(Files.readString(path)), "Saved after redo");
+
+        // 在沙箱内从磁盘刷新，确认另一端的变更能完整传回页面。
+        String refreshed = edited + "\n磁盘更新\n";
+        String external = saved + "\r\n磁盘更新\r\n";
+        Files.writeString(path, external);
+        file.refresh(false, false);
+        verify("External reload", refreshed);
+        for (String mode : new String[]{"live", "source", "split", "write"}) {
+            click("nav [data-mode=" + mode + "]");
+            check(js("document.body.dataset.mode === '" + mode + "'").getAsBoolean(), "Clicked " + mode);
+            verify("Mode " + mode, refreshed);
+            if ("split".equals(mode)) {
+                await("HTML preview", () -> js("document.querySelector('article kbd')?.textContent === 'Tab'").getAsBoolean());
+                capture(dir, "split");
+            }
+        }
+        check(external.equals(Files.readString(path)), "Unchanged bytes after mode switches");
+        click("#editor input[type=checkbox]");
+        verify("Task toggled", refreshed.replace("[x]", "[ ]"));
+        js("hostPost({type:'undo'}); true");
+        verify("Undo from WebView", refreshed);
+
+        // 事件仅发给测试页面，不读取或覆盖系统剪贴板。
+        String encoded = js("""
+            (() => {
+              const canvas = document.createElement('canvas')
+              canvas.width = canvas.height = 3
+              const data = canvas.toDataURL('image/png').split(',')[1]
+              const clipboardData = new DataTransfer()
+              const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+              clipboardData.items.add(new File([bytes], 'example.png', {type:'image/png'}))
+              inkView.focus()
+              inkView.dispatch({selection:{anchor:inkView.state.doc.length}})
+              inkView.contentDOM.dispatchEvent(new ClipboardEvent('paste', {bubbles:true,cancelable:true,clipboardData}))
+              return data
+            })()
+            """).getAsString();
+        await("Paste notification", () -> doc.getText().contains("![](assets/image-"));
+        try (var assets = Files.list(path.getParent().resolve("assets"))) {
+            var list = assets.toList();
+            check(list.size() == 1 && Arrays.equals(Files.readAllBytes(list.getFirst()),
+                Base64.getDecoder().decode(encoded)), "Attachment bytes");
+            verify("Relative attachment link", refreshed + "![](assets/" + list.getFirst().getFileName() + ")");
+        }
+        js("hostPost({type:'undo'}); true");
+        verify("Undo attachment", refreshed);
+        app.invokeAndWait(() -> files.saveDocument(doc));
+        check(external.equals(Files.readString(path)), "Final disk content");
+
+        for (int bytesCount : new int[]{102400,1048576,10485760}) {
+            benchmark(project, dir, bytesCount);
+        }
+        app.invokeAndWait(() -> manager.openFile(file, true));
+        // 选择的编辑器、文档和光标位置均需匹配，防止跳转仅打开标签。
+        js("hostPost({type:'native',offset:3}); true");
+        await("Native editor and caret offset 3", () -> {
+            var result = new boolean[1];
+            app.invokeAndWait(() -> {
+                var selected = manager.getSelectedEditor(file);
+                var text = manager.getSelectedTextEditor();
+                result[0] = selected != null && selected != editor && text != null
+                    && text.getDocument() == doc && text.getCaretModel().getOffset() == 3;
+                if (result[0]) log.append("Native class: ").append(selected.getClass().getName()).append('\n');
+            });
+            return result[0];
+        });
+        app.invokeAndWait(() -> manager.closeFile(file));
+    }
+
+    // 从 IDE 打开本地文件计时，到页面文档完整且绘制两帧；每次写入都校验 JVM 文档。
+    private void benchmark(Project project, Path dir, int size) throws Exception {
+        var app = ApplicationManager.getApplication();
+        var manager = FileEditorManager.getInstance(project);
+        Path path = dir.resolve("project/Bench" + size + ".md");
+        String sample = "## Checkpoint\n\nThe quick brown fox **jumps** over the lazy dog.\n\n";
+        String initial = sample.repeat(size / sample.length() + 1).substring(0, size);
+        Files.writeString(path, initial);
+        var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+        long started = System.nanoTime();
+        var originalClient = client;
+        var bench = new FileEditor[1];
+        app.invokeAndWait(() -> {
+            manager.openFile(file, true);
+            manager.setSelectedEditor(file, "inkstone-dense");
+            bench[0] = manager.getSelectedEditor(file);
+            log.append("Large document editors: ").append(Arrays.toString(Arrays.stream(manager.getEditors(file))
+                .map(e -> e.getClass().getSimpleName()).toArray())).append('\n');
+        });
+        try {
+            Document target = FileDocumentManager.getInstance().getCachedDocument(file);
+            var field = bench[0].getClass().getDeclaredField("browser");
+            field.setAccessible(true);
+            var browser = (JBCefBrowser)field.get(bench[0]);
+            long deadline = started + 25_000_000_000L;
+            while (!browser.isCefBrowserCreated() && System.nanoTime() < deadline) Thread.sleep(10);
+            client = browser.getCefBrowser().getDevToolsClient();
+            while (true) {
+                if (System.nanoTime() > deadline) throw new AssertionError("Loading " + size + " bytes");
+                try {
+                    if (js("window.inkView?.state.doc.length === " + size).getAsBoolean()) break;
+                } catch (ExecutionException e) {
+                    if (!e.getMessage().contains("navigated")) throw e;
+                }
+                Thread.sleep(10);
+            }
+            js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+            long opened = (System.nanoTime() - started) / 1_000_000;
+            js("inkView.focus();inkView.dispatch({selection:{anchor:inkView.state.doc.length},scrollIntoView:true});true");
+            long[] durations = new long[30];
+            for (int i = 0; i < durations.length; i++) {
+                long t = System.nanoTime();
+                call("Input.insertText", "{\"text\":\"测\"}");
+                while (target.getTextLength() != size + i + 1) {
+                    if (System.nanoTime() - t > 3_000_000_000L) throw new AssertionError("Input timeout at edit " + i + ", size=" + size);
+                    Thread.sleep(1);
+                }
+                durations[i] = (System.nanoTime() - t) / 1000;
+                Thread.sleep(25);
+            }
+            Arrays.sort(durations);
+            check((initial + "测".repeat(durations.length)).contentEquals(target.getImmutableCharSequence()),
+                "Full document after 30 end edits, bytes=" + size);
+            log.append("BENCH bytes=").append(size).append(" openMs=").append(opened)
+                .append(" medianUs=").append(durations[14]).append(" p95Us=").append(durations[28])
+                .append(" maxUs=").append(durations[29]).append('\n');
+            long burst = System.nanoTime();
+            js("""
+                (()=>{for(let k=0;k<100;k++){
+                  const from=inkView.state.doc.length
+                  inkView.dispatch({changes:{from,insert:'甲'},selection:{anchor:from+1},userEvent:'input.type'})
+                }
+                hostPost({type:'save'});return true})()
+                """);
+            String expected = initial + "测".repeat(durations.length) + "甲".repeat(100);
+            while (Files.size(path) != size + 390 || target.getTextLength()!=expected.length()) {
+                if (System.nanoTime() - burst > 15_000_000_000L) throw new AssertionError("Burst/save timeout " + size);
+                Thread.sleep(10);
+            }
+            long cost = (System.nanoTime()-burst)/1_000_000;
+            check(expected.equals(Files.readString(path)), "100 queued inserts and save, bytes="+size+" elapsedMs="+cost);
+        } finally {
+            client = originalClient;
+            app.invokeAndWait(() -> manager.closeFile(file));
+        }
+    }
+
+    private void click(String selector) throws Exception {
+        var args = js("(() => {const el=document.querySelector(" + gson.toJson(selector)
+            + "); el.scrollIntoView({block:'nearest'}); const r=el.getBoundingClientRect();"
+            + "return {x:r.x+r.width/2,y:r.y+r.height/2,button:'left',clickCount:1}})()").getAsJsonObject();
+        for (String type : new String[]{"mousePressed", "mouseReleased"}) {
+            args.addProperty("type", type);
+            call("Input.dispatchMouseEvent", args.toString());
+        }
+    }
+
+    private void verify(String name, String expected) throws Exception {
+        await(name, () -> expected.contentEquals(doc.getImmutableCharSequence())
+            && js("window.inkView?.state.doc.toString() === " + gson.toJson(expected)).getAsBoolean());
+    }
+
+    private void capture(Path dir, String name) throws Exception {
+        js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+        var data = call("Page.captureScreenshot", "{}").get("data").getAsString();
+        Files.write(dir.resolve(name + ".png"), Base64.getDecoder().decode(data));
+    }
+
+    private JsonElement js(String expression) throws Exception {
+        JsonObject args = new JsonObject();
+        args.addProperty("expression", expression);
+        args.addProperty("returnByValue", true);
+        args.addProperty("awaitPromise", true);
+        var result = call("Runtime.evaluate", args.toString());
+        if (result.has("exceptionDetails")) throw new AssertionError(result);
+        return result.getAsJsonObject("result").get("value");
+    }
+
+    private JsonObject call(String method, String args) throws Exception {
+        String value = client.executeDevToolsMethod(method, args).get(10, TimeUnit.SECONDS);
+        return JsonParser.parseString(value).getAsJsonObject();
+    }
+
+    private interface Condition { boolean ok() throws Exception; }
+
+    private void await(String name, Condition predicate) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!predicate.ok()) {
+            if (System.nanoTime() >= deadline) throw new AssertionError("Timed out: " + name + ", IDE=" + doc.getText()
+                + ", JS=" + js("window.inkView?.state.doc.toString() ?? document.body.innerText.slice(0, 200)"));
+            Thread.sleep(100);
+        }
+        log.append("OK ").append(name).append('\n');
+    }
+
+    private void check(boolean success, String name) {
+        if (!success) throw new AssertionError(name);
+        log.append("OK ").append(name).append('\n');
+    }
+}
