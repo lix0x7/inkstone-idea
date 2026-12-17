@@ -205,6 +205,8 @@ function blocks(state: EditorState) {
         name === 'Blockquote' ||
         name === 'Paragraph'
       ) {
+        // 普通段落的行内节点不可能生成块预览，增量解析长文时跳过整棵子树。
+        if (name === 'Paragraph' && state.sliceDoc(from, from + 2) !== '$$') return false
         if (to - from > 80000) return
         if (touches(state, from, to)) {
           // 只在正在编辑的 Mermaid 围栏下方保留预览，源码光标仍由 CodeMirror 管理。
@@ -224,7 +226,6 @@ function blocks(state: EditorState) {
         }
         const start = state.doc.lineAt(from)
         if (start.from !== from || state.doc.lineAt(to).to !== to) return
-        if (name === 'Paragraph' && !start.text.startsWith('$$')) return
         if (name === 'Blockquote' && !/^>\s*\[!/.test(start.text)) return
         const source = state.sliceDoc(from, to)
         if (name === 'Paragraph' && !source.endsWith('$$')) return

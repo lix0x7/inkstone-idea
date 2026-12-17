@@ -131,17 +131,14 @@ export function openGraph(image: HTMLImageElement, width: number, height: number
     }
   }
   canvas.onlostpointercapture = () => (canvas.onpointermove = null)
-  let lastPan = -Infinity
   canvas.onwheel = (e) => {
     e.preventDefault()
-    // Chromium 把触控板捏合映射为 Ctrl+滚轮，连续的像素滚动用于平移。
-    const wheel = e.deltaMode !== 0 || (!e.deltaX && e.timeStamp - lastPan > 160 && Math.abs(e.deltaY) >= 50)
-    if (e.ctrlKey || e.metaKey || (!e.shiftKey && wheel)) {
+    // 快速滑动的首帧也可能超过 50px。像素位移始终平移，捏合或修饰键才缩放。
+    if (e.ctrlKey || e.metaKey || (!e.shiftKey && e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL)) {
       const factor = e.ctrlKey ? Math.exp(-e.deltaY / 100) : Math.pow(1.2, -Math.sign(e.deltaY))
       if (factor > 1 || zoom > 0.1) scale(zoom * factor, e)
       return
     }
-    lastPan = e.timeStamp
     cx += (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) / zoom
     if (!e.shiftKey) cy += e.deltaY / zoom
     draw()

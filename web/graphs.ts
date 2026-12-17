@@ -131,10 +131,20 @@ function gestures(image: HTMLImageElement, scroll: HTMLElement, open: (event?: M
     e.preventDefault()
     e.stopPropagation()
   }
-  scroll.onwheel = (e) => {
-    if (!e.shiftKey || e.deltaX || !e.deltaY || scroll.scrollWidth <= scroll.clientWidth) return
-    e.preventDefault()
-    scroll.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1)
+}
+
+// 普通手势由浏览器滚动文档。仅在按住 Shift 时为超宽图接管纵向滚轮。
+export function shiftGraphs(active: boolean) {
+  for (const scroll of document.querySelectorAll<HTMLElement>('.graph-scroll')) {
+    if (!active || !scroll.parentElement?.matches('.left-more,.right-more')) {
+      scroll.onwheel = null
+      continue
+    }
+    scroll.onwheel = (e) => {
+      if (!e.shiftKey || e.deltaX || !e.deltaY) return
+      e.preventDefault()
+      scroll.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1)
+    }
   }
 }
 

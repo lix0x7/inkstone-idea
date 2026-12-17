@@ -4,7 +4,13 @@ import { enhance } from './live'
 import { releaseMedia } from './media'
 import { previewIndex, render } from './render'
 
-const preview = new WeakMap<HTMLElement, { doc: Text; printing: boolean; observer?: IntersectionObserver }>()
+interface Preview {
+  doc: Text
+  printing: boolean
+  observer?: IntersectionObserver
+  anchors?: { line: number; el: HTMLElement }[]
+}
+const preview = new WeakMap<HTMLElement, Preview>()
 const blocks = new WeakMap<Element, { line: number; text: string }>()
 const align = new WeakMap<HTMLElement, () => void>()
 const pageSize = 32
@@ -29,12 +35,14 @@ export function updatePreview(view: EditorView, article: HTMLElement, printing =
   if (prior?.printing !== printing) clearPreview(article)
   else prior.observer?.disconnect()
   const top = article.scrollTop
+  const state: Preview = { doc, printing }
   const { lines, headings } = printing
     ? { lines: [1], headings: new Map<number, string>() }
     : previewIndex(doc.toString())
 
   // 同一行的内容不变就复用原节点。相邻段落修改不会重置折叠状态或重新加载图表。
   const show = (page: HTMLElement) => {
+    state.anchors = undefined
     page.style.height = ''
     delete page.dataset.line
     const start = Number(page.dataset.start)
@@ -88,6 +96,7 @@ export function updatePreview(view: EditorView, article: HTMLElement, printing =
                 show(page)
                 mounted = true
               } else if (page.childElementCount) {
+                state.anchors = undefined
                 page.style.height = page.getBoundingClientRect().height + 'px'
                 page.dataset.line = String(lines[Number(page.dataset.start)])
                 releaseMedia(page)
@@ -102,7 +111,8 @@ export function updatePreview(view: EditorView, article: HTMLElement, printing =
           { root: article, rootMargin: '900px 0px' }
         )
       : undefined
-  preview.set(article, { doc, observer, printing })
+  state.observer = observer
+  preview.set(article, state)
   const count = Math.ceil(lines.length / pageSize)
   for (let i = 0; i < count; i++) {
     let page = article.children[i] as HTMLElement
@@ -153,60 +163,84 @@ export function updatePreview(view: EditorView, article: HTMLElement, printing =
 export function syncScroll(view: EditorView, article: HTMLElement) {
   const editor = view.scrollDOM
   let source: HTMLElement | null = null
-  let release = 0,
+  let syncedTop = -1,
     frame = 0
-  const map = (left: boolean) => {
-    const src = left ? editor : article,
-      dest = left ? article : editor
-    if (article.hidden || !editor.isConnected || (source && source !== src)) return
+  // 只忽略同步产生的回声。触控板换侧、滚动条拖动和键盘滚动无需等待锁超时。
+  const map = (src: HTMLElement) => {
+    if (article.hidden || !editor.isConnected) return
+    if (source !== src && src.scrollTop === syncedTop) return
+    if (source !== src) syncedTop = -1
     source = src
-    cancelAnimationFrame(frame)
+    if (frame) return
     frame = requestAnimationFrame(() => {
-      if (article.hidden || !editor.isConnected) {
-        source = null
+      frame = 0
+      const state = preview.get(article)
+      if (!state || article.hidden || !editor.isConnected || !source) return
+      const left = source === editor
+      const dest = left ? article : editor
+      const x = source.scrollTop
+      const max = source.scrollHeight - source.clientHeight
+      const target = dest.scrollHeight - dest.clientHeight
+      if (x <= 0 || x >= max - 1) {
+        dest.scrollTop = x <= 0 ? 0 : target
+        syncedTop = dest.scrollTop
         return
       }
-      const x = src.scrollTop
-      const max = src.scrollHeight - src.clientHeight
-      const target = dest.scrollHeight - dest.clientHeight
+      // 换页或编辑后才重建行索引。高度随折叠、图片加载而变，二分时读取实时坐标。
+      if (!state.anchors) {
+        state.anchors = []
+        let last = 0
+        for (const el of article.querySelectorAll<HTMLElement>('[data-line]')) {
+          const line = Number(el.dataset.line)
+          if (!Number.isSafeInteger(line) || line <= last || line > state.doc.lines) continue
+          state.anchors.push({ line, el })
+          last = line
+        }
+      }
       let a = 0,
         b = 0,
         c = max,
         d = target
       const top = article.getBoundingClientRect().top - article.scrollTop
       const doc = view.state.doc
-      for (const el of article.querySelectorAll<HTMLElement>('[data-line]')) {
-        const n = Number(el.dataset.line)
-        if (!Number.isSafeInteger(n) || n < 1 || n > doc.lines) continue
-        const y = el.getBoundingClientRect().top - top
-        const z = view.lineBlockAt(doc.line(n).from).top + view.documentPadding.top
+      const padding = view.documentPadding.top
+      let lo = 0,
+        hi = state.anchors.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        const { el, line } = state.anchors[mid]
+        if (line > doc.lines) {
+          hi = mid
+          continue
+        }
+        // 折叠内容的坐标为零，改用折叠标题，避免滑过时预览突然回到开头。
+        const y = (el.closest('details:not([open])') ?? el).getBoundingClientRect().top - top
+        const z = view.lineBlockAt(doc.line(line).from).top + padding
         const u = left ? z : y,
           v = left ? y : z
-        if (u >= max || v >= target) break
-        if (u <= x) {
+        if (u >= max || v >= target) hi = mid
+        else if (u <= x) {
           a = u
           b = v
+          lo = mid + 1
         } else {
           c = u
           d = v
-          break
+          hi = mid
         }
       }
-      dest.scrollTop = x <= 0 ? 0 : x >= max - 1 ? target : b + ((x - a) * (d - b)) / Math.max(1, c - a)
-      clearTimeout(release)
-      release = window.setTimeout(() => (source = null), 70)
+      dest.scrollTop = b + ((x - a) * (d - b)) / Math.max(1, c - a)
+      syncedTop = dest.scrollTop
     })
   }
   align.set(article, () => {
-    if (source) map(source === editor)
+    if (source) map(source)
   })
-  article.onwheel = () => (source = article)
-  editor.onwheel = () => (source = editor)
-  article.onscroll = () => map(false)
+  article.onscroll = () => map(article)
   editor.onscroll = () => {
     const bar = document.getElementById('bar')!
-    if (!bar.classList.contains('tableTools')) bar.hidden = true
-    map(true)
+    if (!bar.hidden && !bar.classList.contains('tableTools')) bar.hidden = true
+    map(editor)
   }
   article.ondblclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-line]')

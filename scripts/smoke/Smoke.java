@@ -14,6 +14,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.ui.jcef.JBCefBrowser;
 import org.cef.browser.CefDevToolsClient;
 
+import java.awt.event.MouseWheelEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -238,6 +239,32 @@ public final class Smoke implements StartupActivity.DumbAware {
         await("Existing editor follows outline change", () -> js(hidden).getAsBoolean());
     }
 
+    // 从沙箱编辑器的 AWT 组件发送精确位移，覆盖 JCEF 转换、细滚动和方向反转。
+    private void verifyScroll(FileEditor target) throws Exception {
+        var browser = browserOf(target).getCefBrowser();
+        var component = browser.getUIComponent();
+        int rate = browser.getWindowlessFrameRate().get(3, TimeUnit.SECONDS);
+        check(rate >= 60, "JCEF frame rate limit " + rate);
+        js("inkView.scrollDOM.addEventListener('wheel', e => window.blockingWheel = e.cancelable,"
+            + "{passive:true, once:true});true");
+        int expected = 0;
+        for (double step : new double[]{0.2, 2.4, -1.8}) {
+            ApplicationManager.getApplication().invokeAndWait(() -> {
+                var origin = component.getLocationOnScreen();
+                int x = component.getWidth()/2, y = component.getHeight()/2;
+                for (int i = 0; i < 10; i++) {
+                    component.dispatchEvent(new MouseWheelEvent(component, MouseWheelEvent.MOUSE_WHEEL,
+                        System.currentTimeMillis(), 0, x, y, x + origin.x, y + origin.y, 0, false,
+                        MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, (int) step, step));
+                }
+            });
+            expected += (int) Math.round(100 * step);
+            String at = "Math.abs(inkView.scrollDOM.scrollTop - " + expected + ") <= 1";
+            await("Precise scroll to " + expected, () -> js(at).getAsBoolean());
+        }
+        check(js("window.blockingWheel === false").getAsBoolean(), "Non-blocking wheel input");
+    }
+
     // 从 IDE 打开本地文件计时，到页面文档完整且绘制两帧；每次写入都校验 JVM 文档。
     private void benchmark(Project project, Path dir, int size) throws Exception {
         var app = ApplicationManager.getApplication();
@@ -271,6 +298,7 @@ public final class Smoke implements StartupActivity.DumbAware {
             }
             js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
             long opened = (System.nanoTime() - started) / 1_000_000;
+            if (size == 102400) verifyScroll(bench[0]);
             js("inkView.focus();inkView.dispatch({selection:{anchor:inkView.state.doc.length},scrollIntoView:true});true");
             long[] durations = new long[30];
             for (int i = 0; i < durations.length; i++) {

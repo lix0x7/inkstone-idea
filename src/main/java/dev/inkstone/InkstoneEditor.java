@@ -13,6 +13,7 @@ import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileEditor.*;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.*;
 import com.intellij.ui.jcef.*;
@@ -227,6 +228,9 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             case "ready" -> {
                 ready = true;
                 snapshot("init");
+                // 旧版远程 JCEF 会忽略构造时的帧率参数并限制在 30 帧。只在 IDE 未指定时调整当前页面。
+                if (Registry.intValue("ide.browser.jcef.osr.framerate", 0) == 0)
+                    browser.getCefBrowser().setWindowlessFrameRate(60);
                 if (!panel.isShowing()) send("sleep", "ticket", visibility);
             }
             // 休眠回执与编辑共用 FIFO。仅当当前页面的全部输入都已写入 IDE 后才能释放。

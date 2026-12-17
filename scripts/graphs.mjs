@@ -57,6 +57,11 @@ export async function testGraphs(page, init, mode) {
   const area = diagram.locator('.graph-scroll')
   const r = await area.boundingBox()
   await page.mouse.move(r.x + 310, r.y + 25)
+  await page.keyboard.down('Shift')
+  await page.mouse.wheel(0, 48)
+  await page.keyboard.up('Shift')
+  await page.waitForFunction(() => document.querySelector('.graph-scroll').scrollLeft > 0)
+  assert.ok(await area.evaluate((el) => !el.onwheel))
   await page.mouse.down()
   await page.mouse.move(r.x + 110, r.y + 25, { steps: 6 })
   await page.mouse.up()
@@ -94,6 +99,21 @@ export async function testGraphs(page, init, mode) {
   await init(tall)
   const long = await dims()
   assert.ok(long.height > long.visible && long.visible <= long.pane * 0.65 && long.font > 14 && long.font < 16)
+  // 在高图上滑动应滚动正文，在大图中快速滑动应平移，不能触发缩放。
+  await area.hover()
+  await page.mouse.wheel(0, 84)
+  await page.waitForFunction(() => inkView.scrollDOM.scrollTop > 0)
+  await area.click()
+  const picture = viewer.locator('.graph-canvas > img')
+  const before = await picture.boundingBox()
+  await viewer.locator('.graph-canvas').hover()
+  await page.mouse.wheel(0, 96)
+  await page.waitForFunction(
+    (y) => document.querySelector('.graph-canvas > img').getBoundingClientRect().y < y,
+    before.y
+  )
+  assert.equal(await viewer.locator('output').textContent(), '100%')
+  await page.keyboard.press('Escape')
   const button = diagram.locator('.graph-fold')
   await button.click()
   assert.equal(await button.getAttribute('aria-expanded'), 'true')

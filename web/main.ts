@@ -70,7 +70,14 @@ import { syncScroll, clearPreview, updatePreview } from './split'
 import { editing, format, tableAt } from './commands'
 import { liveMode, resetMedia, loadedImage, mediaReady } from './live'
 import { render } from './render'
-import { mapGraphs, refreshGraphs, saveGraphPositions, restoreGraphPositions, type GraphPositions } from './graphs'
+import {
+  mapGraphs,
+  refreshGraphs,
+  saveGraphPositions,
+  restoreGraphPositions,
+  shiftGraphs,
+  type GraphPositions
+} from './graphs'
 import 'katex/dist/katex.min.css'
 import '@radix-ui/colors/slate.css'
 import '@radix-ui/colors/slate-dark.css'
@@ -512,9 +519,18 @@ document.addEventListener('click', (e) => {
     notice('链接格式无效')
   }
 })
+window.addEventListener('blur', () => shiftGraphs(false))
+document.addEventListener(
+  'keyup',
+  (e) => {
+    if (e.key === 'Shift' && !e.shiftKey) shiftGraphs(false)
+  },
+  true
+)
 document.addEventListener(
   'keydown',
   (e) => {
+    if (e.key === 'Shift' && !e.repeat) shiftGraphs(true)
     if (e.isComposing || view?.composing) return
     if (e.key === 'Escape') {
       menu.hidden = bar.hidden = true

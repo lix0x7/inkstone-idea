@@ -19,6 +19,20 @@ export async function testPreview(page, init, mode) {
   assert.equal(await preview.locator('details[open]').count(), 1)
   assert.equal(await preview.getByText('完成').count(), 0)
 
+  // 源码滚动后立即换到预览反向滚动，下一次输入不能被上一次同步吞掉。
+  const [forward, back] = await preview.evaluate(async (article) => {
+    const editor = inkView.scrollDOM
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    editor.scrollTop = 480
+    await frame()
+    const forward = article.scrollTop
+    article.scrollTop = 0
+    await frame()
+    return [forward, editor.scrollTop]
+  })
+  assert.ok(forward > 100)
+  assert.ok(back < 2)
+
   // 跳转到离屏标题后，核对实际行号和双击回到源码的位置。
   await preview.getByRole('link', { name: '末页' }).click()
   await page.waitForFunction(() => document.querySelector('article').scrollTop > 5000, null, { timeout: 3000 })
