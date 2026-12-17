@@ -74,6 +74,12 @@ import { mapGraphs, refreshGraphs, resetGraphs } from './graphs'
 import 'katex/dist/katex.min.css'
 import '@radix-ui/colors/slate.css'
 import '@radix-ui/colors/slate-dark.css'
+import '@radix-ui/colors/blue.css'
+import '@radix-ui/colors/blue-dark.css'
+import '@radix-ui/colors/red.css'
+import '@radix-ui/colors/red-dark.css'
+import '@radix-ui/colors/grass.css'
+import '@radix-ui/colors/grass-dark.css'
 import '@radix-ui/colors/teal.css'
 import '@radix-ui/colors/teal-dark.css'
 import '@radix-ui/colors/amber.css'
@@ -133,12 +139,13 @@ const syntax = [
   indentOnInput(),
   autocompletion()
 ]
-const light = HighlightStyle.define([
-  { tag: [tags.keyword, tags.tagName, tags.bool], color: 'var(--violet-11)' },
-  { tag: [tags.string, tags.url, tags.special(tags.string)], color: 'var(--teal-11)' },
-  { tag: [tags.number, tags.attributeName, tags.typeName], color: 'var(--amber-11)' },
+const highlighting = HighlightStyle.define([
+  { tag: [tags.keyword, tags.tagName], color: 'var(--red-11)' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--blue-12)' },
+  { tag: [tags.number, tags.url, tags.bool, tags.attributeName], color: 'var(--blue-11)' },
+  { tag: [tags.typeName, tags.function(tags.variableName)], color: 'var(--violet-11)' },
   { tag: [tags.comment, tags.processingInstruction, tags.meta], color: 'var(--muted)' },
-  { tag: [tags.heading, tags.strong], fontWeight: '650' },
+  { tag: [tags.heading, tags.strong], fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' }
 ])
 const icons: Record<string, typeof Bold> = {
@@ -580,7 +587,7 @@ function init(m: Message) {
         editing,
         layout.of([]),
         parser.of(large ? [] : syntax),
-        syntaxHighlighting(light),
+        syntaxHighlighting(highlighting),
         search({ top: true }),
         window.hostPost ? Prec.highest(keymap.of(hostKeys)) : [history(), keymap.of(historyKeymap)],
         keymap.of([...completionKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap]),

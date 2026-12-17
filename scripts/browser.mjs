@@ -74,6 +74,39 @@ try {
   await init(fixture, true)
   await select(fixture.indexOf('文档'))
   await shot('dark')
+  // 书写区和分屏预览要有相同的正文节奏；代码块点击定位依赖实际行高。
+  const lines = Array.from({ length: 10 }, (_, i) => 'value = ' + i)
+  const note = ['# 记录', '正文 [链接](#记录)', '## 代码', '', '```python', ...lines, '```'].join('\n')
+  for (const dark of [false, true]) {
+    await init(note, dark)
+    const styles = () =>
+      page.evaluate(() => {
+        const split = document.body.dataset.mode === 'split'
+        const root = document.querySelector(split ? 'article' : '#editor')
+        const css = (sel) => getComputedStyle(root.querySelector(sel))
+        return {
+          title: css(split ? 'h1' : '.h1').fontSize,
+          section: css(split ? 'h2' : '.h2').fontSize,
+          leading: css(split ? 'p' : '.h1 + .cm-line').lineHeight,
+          link: css(split ? 'a' : '.link').color,
+          blockHeight: css('pre').lineHeight,
+          codeHeight: css('pre code').lineHeight
+        }
+      })
+    const write = await styles()
+    assert.equal(write.blockHeight, write.codeHeight)
+    for (const next of ['live', 'split', 'write']) {
+      await mode(next)
+      assert.deepEqual(await styles(), write)
+    }
+    const y = await page.locator('#editor pre').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return parseFloat(style.paddingTop) + 7.5 * parseFloat(style.lineHeight)
+    })
+    await page.locator('#editor pre').click({ position: { x: 30, y } })
+    assert.equal(await pos(), note.indexOf(lines[7]))
+    assert.equal(await content(), note)
+  }
   await init('中文 **边界** 末尾\n\n保留  \n<kbd>X</kbd>')
   await select(5, 7)
   await key('Meta+b')

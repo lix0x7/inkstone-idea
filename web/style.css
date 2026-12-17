@@ -8,15 +8,18 @@
 body {
   --paper: var(--slate-1);
   --panel: var(--slate-2);
+  --subtle: color-mix(in srgb, var(--slate-2) 88%, var(--blue-3));
   --soft: var(--slate-3);
   --line: var(--slate-6);
   --ink: var(--slate-12);
   --muted: var(--slate-11);
   --accent: var(--teal-11);
-  --code-font: 'JetBrains Mono', 'SF Mono', Menlo, monospace;
-  --text-font: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --code-font: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --text-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --width: 810px;
   --size: 16px;
+  --leading: 1.6;
+  --code-size: 14px;
   margin: 0;
   background: var(--paper);
   color: var(--ink);
@@ -131,7 +134,7 @@ article {
   box-sizing: border-box;
   min-width: 0;
   border-left: 0.5px solid var(--line);
-  font: var(--size)/1.8 var(--text-font);
+  font: var(--size)/var(--leading) var(--text-font);
 }
 #editor {
   flex: 1 1 0;
@@ -144,7 +147,7 @@ article {
   font-size: var(--size);
 }
 #editor .cm-scroller {
-  line-height: 1.85;
+  line-height: var(--leading);
   font-family: var(--text-font);
   overflow: auto;
   scroll-padding: 48px 0;
@@ -154,17 +157,17 @@ article {
   width: 100%;
   max-width: var(--width);
   margin: 0 auto;
-  padding: 36px 34px max(100px, 24vh);
-  caret-color: var(--accent);
+  padding: 32px 34px max(100px, 24vh);
+  caret-color: var(--blue-11);
 }
 #editor .cm-cursor {
-  border-left: 1px solid var(--accent);
+  border-left: 0.5px solid var(--blue-11);
 }
 #editor .cm-selectionBackground {
-  background: var(--teal-5);
+  background: var(--blue-5);
 }
 #editor .cm-line {
-  padding: 0;
+  padding-inline: 0;
 }
 #editor .cm-gutters {
   color: var(--muted);
@@ -204,44 +207,32 @@ article {
 }
 [data-mode='source'] #editor .cm-content,
 [data-mode='split'] #editor .cm-content {
-  font: 14px/1.8 var(--code-font);
+  font: var(--code-size)/1.8 var(--code-font);
   max-width: none;
   padding: 20px 16px 25vh;
 }
-.cm-line.heading {
-  font-weight: 650;
-  line-height: 1.55;
-  letter-spacing: -0.02em;
+/* 已有空行计入段距，避免在 CodeMirror 行间加外边距影响光标定位。 */
+.cm-line.heading:not(:first-child) {
+  padding-top: 24px;
 }
-.cm-line.h1,
-article.prose h1 {
-  font-size: 28px;
+.cm-line:has(> br:only-child) + .cm-line.heading {
+  padding-top: 8px;
 }
-.cm-line.h2,
-article.prose h2 {
-  font-size: 21px;
-}
-.cm-line.h3,
-article.prose h3 {
-  font-size: 16px;
-}
-.cm-line.h4,
-.cm-line.h5,
-.cm-line.h6 {
-  color: var(--muted);
+.cm-line.heading + .cm-line:not(.heading, .fenced, .gridrow, :has(> br:only-child)) {
+  padding-top: 16px;
 }
 .quoted {
   color: var(--muted);
-  border-left: 0.5px solid var(--line);
+  border-left: 0.5px solid var(--slate-8);
   padding-left: 16px !important;
 }
 .fenced {
-  background: var(--soft);
-  font-family: var(--code-font);
-  padding-inline: 12px !important;
+  background: var(--subtle);
+  font: var(--code-size)/1.5 var(--code-font);
+  padding-inline: 16px !important;
 }
 .strong {
-  font-weight: 650;
+  font-weight: 600;
 }
 .em {
   font-style: italic;
@@ -249,16 +240,12 @@ article.prose h3 {
 .del {
   text-decoration: line-through;
 }
-.link {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-thickness: 0.5px;
-  text-underline-offset: 3px;
+#editor .cm-line.list-item {
+  padding-inline-start: 2em;
+  text-indent: -1.125em;
 }
-.inlineCode {
-  font-family: var(--code-font);
-  background: var(--soft);
-  border-radius: 3px;
+.list-item + .list-item {
+  padding-top: 4px;
 }
 .bullet {
   color: transparent;
@@ -279,7 +266,7 @@ article.prose h3 {
   width: 15px;
   height: 15px;
   vertical-align: -2px;
-  accent-color: var(--teal-9);
+  accent-color: var(--blue-11);
   margin: 0;
   cursor: pointer;
 }
@@ -298,8 +285,8 @@ article.prose h3 {
 .widget.HorizontalRule {
   padding: 12px 0;
 }
-.widget.prose pre {
-  line-height: 1.75;
+.widget.FencedCode > pre {
+  margin-block: 0;
 }
 #bar,
 #menu {
@@ -377,12 +364,11 @@ article.prose h3 {
   box-sizing: border-box;
   border: 0.5px solid var(--line);
   border-top: none;
-  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
 }
 #editor .gridhead {
-  background: var(--soft);
   border-top: 0.5px solid var(--line);
-  font-weight: 625;
+  font-weight: 600;
 }
 #editor .gridrow .pipe {
   display: inline-block;
@@ -395,13 +381,13 @@ article.prose h3 {
   box-sizing: border-box;
   vertical-align: top;
   border-right: 0.5px solid var(--line);
-  padding: 0.4em 0.52em;
+  padding: 6px 12px;
   overflow-wrap: anywhere;
 }
 #editor .gridrow .cell.active {
-  outline: 0.5px solid var(--teal-9);
+  outline: 0.5px solid var(--blue-9);
   outline-offset: -0.5px;
-  background: var(--teal-2);
+  background: var(--blue-2);
 }
 #editor .divider {
   line-height: 0;
@@ -435,8 +421,8 @@ article.prose h3 {
 .focus .cm-content > .widget:hover {
   opacity: 1;
 }
-body:is([data-mode='write'], [data-mode='live']) #editor .cm-line:has(> br:only-child) {
-  line-height: 1.15;
+body:is([data-mode='write'], [data-mode='live']) #editor .cm-line:not(.fenced):has(> br:only-child) {
+  line-height: 1;
 }
 #editor .FencedCode select {
   position: absolute;
@@ -462,9 +448,6 @@ body:is([data-mode='write'], [data-mode='live']) #editor .cm-line:has(> br:only-
 }
 .widget.prose .ink-callout {
   margin: 0;
-}
-#editor .cm-cursor {
-  border-left-width: 0.5px;
 }
 #bar.tableTools {
   box-shadow: none;

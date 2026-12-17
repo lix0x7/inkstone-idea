@@ -1,45 +1,41 @@
 /* Radix 亮暗色板，文档字号和正文字体由编辑器统一管理。 */
 .prose {
-  --ink-leaf: #2a7e3b;
-  --ink-gold: #ab6400;
-  --ink-violet: #6550b9;
-  --ink-red: #ce2c31;
-  --ink-mark: #ffee9c;
   color: var(--ink);
-  line-height: 1.75;
+  line-height: var(--leading);
   overflow-wrap: anywhere;
 }
-body.dark .prose {
-  --ink-leaf: #71d083;
-  --ink-gold: #ffca16;
-  --ink-violet: #baa7ff;
-  --ink-red: #ff9592;
-  --ink-mark: #3f2700;
+/* 书写、实时和分屏预览共用标题字阶。只有预览通过外边距控制段落间距。 */
+.cm-line.heading,
+.prose :where(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  line-height: 1.25;
 }
 .prose :where(h1, h2, h3, h4, h5, h6) {
-  font-weight: 650;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
-  margin: 1.4em 0 0.5em;
+  margin: 24px 0 16px;
   scroll-margin-block-start: 1.5em;
 }
+.cm-line:is(.h1, .h2),
+.prose :where(h1, h2) {
+  padding-bottom: 0.3em;
+  border-bottom: 0.5px solid var(--line);
+}
+.cm-line.h1,
 .prose h1 {
-  font-size: 1.75em;
+  font-size: calc(2 * var(--size));
 }
+.cm-line.h2,
 .prose h2 {
-  font-size: 1.35em;
+  font-size: calc(1.5 * var(--size));
 }
-.prose h3 {
-  font-size: 1.125em;
+.prose :where(h3, h4, h5, h6) {
+  font-size: var(--size);
 }
-.prose :where(h4, h5, h6) {
-  font-size: 1em;
-}
-.prose :where(h5, h6, caption, figcaption, small, .ink-meta) {
+.cm-line:is(.h4, .h5, .h6),
+.prose :where(h4, h5, h6, caption, figcaption, small, .ink-meta) {
   color: var(--muted);
 }
 .prose :where(p, blockquote, ul, ol, dl, pre, figure, table, details, .ink-toc) {
-  margin: 0.85em 0;
+  margin: 0 0 16px;
 }
 .prose > :first-child,
 .prose :where(blockquote, li, dd) > :first-child {
@@ -50,10 +46,13 @@ body.dark .prose {
   margin-block-end: 0;
 }
 .prose :where(ul, ol) {
-  padding-inline-start: 1.7em;
+  padding-inline-start: 2em;
 }
 .prose li :where(ul, ol, p) {
-  margin-block: 0.18em;
+  margin-block: 0;
+}
+.prose li + li {
+  margin-top: 0.25em;
 }
 .prose li::marker {
   color: var(--muted);
@@ -67,10 +66,10 @@ body.dark .prose {
   width: 1em;
   height: 1em;
   font: inherit;
-  accent-color: var(--accent);
+  accent-color: var(--blue-11);
 }
 .prose :where(strong, b, dt, summary, th) {
-  font-weight: 625;
+  font-weight: 600;
 }
 .prose dd {
   margin-inline-start: 1.75em;
@@ -81,13 +80,18 @@ body.dark .prose {
 .prose summary::marker {
   color: var(--muted);
 }
+.link,
 .prose :where(a[href], .ink-label) {
-  color: var(--accent);
+  color: var(--blue-11);
+}
+.link,
+.prose a[href] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 0.5px;
 }
 .prose a[href] {
   cursor: pointer;
-  text-underline-offset: 0.2em;
-  text-decoration-thickness: 0.5px;
 }
 .prose :where(a.ink-wiki, .ink-toc a) {
   text-decoration: none;
@@ -100,7 +104,7 @@ body.dark .prose {
 }
 .prose mark {
   color: inherit;
-  background: var(--ink-mark);
+  background: var(--amber-4);
 }
 .prose hr {
   margin-block: 1.7em;
@@ -109,11 +113,11 @@ body.dark .prose {
 }
 .prose blockquote {
   color: var(--muted);
-  padding-inline-start: 1.1em;
-  border-inline-start: 0.5px solid var(--line);
+  padding-inline-start: 1em;
+  border-inline-start: 0.5px solid var(--slate-8);
 }
 .prose .ink-callout {
-  background: var(--soft);
+  background: var(--panel);
   border: 0;
   padding: 0.8em 1em;
   color: var(--ink);
@@ -123,16 +127,16 @@ body.dark .prose {
   letter-spacing: 0.05em;
 }
 .prose :where(.ink-warning, .ink-attention) .ink-label {
-  color: var(--ink-gold);
+  color: var(--amber-11);
 }
 .prose :where(.ink-danger, .ink-caution, .ink-error) .ink-label {
-  color: var(--ink-red);
+  color: var(--red-11);
 }
 .prose :where(.ink-tip, .ink-success) .ink-label {
-  color: var(--ink-leaf);
+  color: var(--grass-11);
 }
 .prose .ink-important .ink-label {
-  color: var(--ink-violet);
+  color: var(--violet-11);
 }
 
 /* 表格保留块内滚动，避免宽代码或合并单元格撑开整页。 */
@@ -142,15 +146,17 @@ body.dark .prose {
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
 }
 .prose :where(th, td) {
   min-width: 5em;
-  padding: 0.4em 0.8em;
+  padding: 6px 12px;
   border: 0.5px solid var(--line);
   vertical-align: baseline;
 }
-.prose th {
-  background: var(--soft);
+.prose tbody > tr:nth-child(even),
+.gridrow.even {
+  background: var(--subtle);
 }
 .prose th:not([align]):not([style]) {
   text-align: start;
@@ -170,24 +176,27 @@ body.dark .prose {
 .prose .katex-display {
   padding-block: 0.25em;
 }
+.inlineCode,
 .prose :where(pre, code, kbd, samp) {
   font-family: var(--code-font);
+  font-size: var(--code-size);
   tab-size: 4;
 }
+.inlineCode,
 .prose :where(code, kbd, samp) {
   background: var(--soft);
-  padding: 0.1em 0.32em;
-  border-radius: 3px;
+  padding: 0.16em 0.4em;
+  border-radius: 4px;
 }
 .prose kbd {
   border: 0.5px solid var(--line);
 }
 .prose pre {
   white-space: pre;
-  line-height: 1.55;
-  background: var(--soft);
-  border-radius: 5px;
-  padding: 0.9em 1.1em;
+  line-height: 1.5;
+  background: var(--subtle);
+  border-radius: 6px;
+  padding: 16px;
 }
 .prose pre code {
   padding: 0;
@@ -197,20 +206,20 @@ body.dark .prose {
 .prose :where(.hljs-comment, .hljs-meta, .hljs-quote) {
   color: var(--muted);
 }
-.prose :where(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-tag) {
-  color: var(--ink-violet);
+.prose :where(.hljs-keyword, .hljs-selector-tag, .hljs-tag, .hljs-deletion) {
+  color: var(--red-11);
 }
-.prose :where(.hljs-string, .hljs-regexp, .hljs-addition) {
-  color: var(--ink-leaf);
+.prose :where(.hljs-string, .hljs-regexp) {
+  color: var(--blue-12);
 }
-.prose :where(.hljs-number, .hljs-variable, .hljs-deletion) {
-  color: var(--ink-red);
+.prose :where(.hljs-name, .hljs-addition) {
+  color: var(--grass-11);
 }
-.prose :where(.hljs-name, .hljs-title, .hljs-attr, .hljs-built_in) {
-  color: var(--accent);
+.prose :where(.hljs-number, .hljs-literal, .hljs-attr, .hljs-symbol, .hljs-attribute) {
+  color: var(--blue-11);
 }
-.prose :where(.hljs-type, .hljs-symbol, .hljs-attribute) {
-  color: var(--ink-gold);
+.prose :where(.hljs-title, .hljs-built_in, .hljs-type) {
+  color: var(--violet-11);
 }
 
 @media print {

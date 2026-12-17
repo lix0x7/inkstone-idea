@@ -295,7 +295,7 @@ function decorate(view: EditorView, live: boolean) {
               continue
             }
             const parts = table.rows[i]
-            line(current.from, 'gridrow' + (i === 0 ? ' gridhead' : ''))
+            line(current.from, 'gridrow' + (i === 0 ? ' gridhead' : i % 2 ? ' even' : ''))
             let last = current.from
             parts.forEach((c, j) => {
               const spec = table.rows[1][j].value
@@ -332,7 +332,9 @@ function decorate(view: EditorView, live: boolean) {
           out.push(
             Decoration.replace({ widget: new Task(doc.sliceString(from + 1, from + 2) !== ' ') }).range(from, to)
           )
-        if (name === 'ListMark' && !active && to - from === 1) {
+        if (name === 'ListMark') {
+          line(from, 'list-item')
+          if (active || to - from !== 1) return
           const task = /^\s+\[[xX ]\]/.test(doc.sliceString(to, Math.min(to + 5, row.to)))
           if (task) hide(from, to + 1)
           else mark(from, to, 'bullet')
