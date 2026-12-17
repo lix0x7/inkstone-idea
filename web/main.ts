@@ -70,6 +70,7 @@ import { syncScroll } from './split'
 import { editing, format, tableAt } from './commands'
 import { liveMode, enhance } from './live'
 import { render } from './render'
+import { mapGraphs, refreshGraphs, resetGraphs } from './graphs'
 import 'katex/dist/katex.min.css'
 import '@radix-ui/colors/slate.css'
 import '@radix-ui/colors/slate-dark.css'
@@ -81,6 +82,8 @@ import '@radix-ui/colors/violet.css'
 import '@radix-ui/colors/violet-dark.css'
 import './render.css'
 import './style.css'
+import './graphs.css'
+import './graph-viewer.css'
 
 type Message = {
   id: string
@@ -309,7 +312,7 @@ function preview() {
   }
   const top = article.scrollTop
   article.innerHTML = render(view.state.doc.toString())
-  enhance(article)
+  enhance(article, view)
   article.scrollTop = top
 }
 function jump(anchor: number) {
@@ -392,6 +395,7 @@ function action(key: string) {
     setMode(previous)
   } else if (options.includes(key)) {
     document.body.classList.toggle(key)
+    if (key === 'dark') refreshGraphs()
     window.hostPost?.({
       type: 'prefs',
       value: options
@@ -491,6 +495,7 @@ document.addEventListener(
 
 // IDE 模式只有一份撤销历史。独立浏览器回归测试使用 CodeMirror 的历史记录。
 function init(m: Message) {
+  resetGraphs()
   if (view) view.destroy()
   clearTimeout(timer)
   cancelAnimationFrame(paint)
@@ -544,6 +549,7 @@ function init(m: Message) {
         keymap.of([...completionKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
+            mapGraphs(u.changes)
             if (window.hostPost && !pending && !u.transactions.some((t) => t.isUserEvent('sync'))) {
               const changes: [number, number, string][] = []
               u.changes.iterChanges((a, b, _c, _d, insert) => changes.push([a, b, insert.toString()]))

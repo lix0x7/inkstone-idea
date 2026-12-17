@@ -1,0 +1,106 @@
+.graph-viewer[open] {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr) 48px;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--paper);
+  user-select: none;
+  overscroll-behavior: contain;
+}
+.graph-title,
+.graph-controls {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+.graph-title {
+  font-weight: 600;
+  padding: 0 12px 0 16px;
+  justify-content: space-between;
+  border-bottom: 0.5px solid var(--line);
+}
+.graph-controls {
+  gap: 4px;
+  justify-content: center;
+  border-top: 0.5px solid var(--line);
+}
+.graph-controls button {
+  white-space: nowrap;
+}
+.graph-viewer button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.graph-scale {
+  width: 44px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.graph-canvas {
+  overflow: clip;
+  position: relative;
+  touch-action: none;
+  outline: none;
+  min-width: 0;
+}
+.graph-canvas > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.graph-canvas.pannable,
+.graph-minimap span {
+  cursor: grab;
+}
+.graph-canvas.pannable:active,
+.graph-minimap span:active {
+  cursor: grabbing;
+}
+.graph-minimap {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 5px;
+  border: 0.5px solid var(--line);
+  background: var(--paper);
+  cursor: crosshair;
+}
+.graph-minimap div {
+  position: relative;
+}
+.graph-minimap img {
+  display: block;
+  opacity: 0.78;
+}
+.graph-minimap span {
+  position: absolute;
+  box-sizing: border-box;
+  border: 0.5px solid var(--accent);
+  background: color-mix(in srgb, var(--teal-9) 15%, transparent);
+}
+@media (max-width: 310px) {
+  .graph-controls {
+    gap: 0;
+  }
+  .graph-controls button {
+    padding-inline: 3px;
+  }
+}
+@media print {
+  .graph-viewer[open] {
+    display: none;
+  }
+}

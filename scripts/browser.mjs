@@ -1,3 +1,4 @@
+import { testGraphs } from './graphs.mjs'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
@@ -181,6 +182,7 @@ try {
   await page.locator('article h2').nth(2).dblclick()
   assert.equal(await pos(), 36)
   await mode('write')
+  await testGraphs(page, init, mode)
   await init('before\n')
   await page.evaluate(() => {
     window.hostPost = (m) => (window.sent ??= []).push(m)

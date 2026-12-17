@@ -14,8 +14,8 @@ undo APIs. Its interface is in Simplified Chinese.
 Editing
 -------
 
-* **书写** (Write) shows formatted text and editable tables. Click a formula, diagram
-  or HTML block to edit its source.
+* **书写** (Write) shows formatted text and editable tables. Click a formula or
+  HTML block to edit its source.
 * **实时** (Live) reveals the syntax on the line under the caret.
 * **源码** (Source) shows the Markdown source. **分屏** (Split) pairs it with a synchronized
   preview. Double-click a preview block to return to the corresponding line.
@@ -26,6 +26,18 @@ Editing
 * Drop or paste PNG, JPEG, GIF, WebP or AVIF images up to 8 MiB each.
   Inkstone saves them in an ``assets/`` directory next to the Markdown file.
   Undo removes the reference and leaves the image on disk.
+
+Mermaid diagrams
+----------------
+
+Click a diagram to zoom and pan. Use **Esc** to return to the document.
+Wide diagrams use the margins first, then scroll horizontally. Tall diagrams
+start collapsed at 65% of the editor height. Select **展开完整图表** to expand one.
+
+Hover over a diagram to edit or copy its source, switch flowchart direction
+for viewing, or export SVG or PNG. While editing, the last successful preview
+stays visible. Click a syntax error to jump to the affected line.
+View settings last for the open document and leave the Markdown unchanged.
 
 Build and install
 -----------------

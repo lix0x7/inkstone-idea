@@ -33,6 +33,11 @@ awk 'NR>1{printf "\r\n"} {printf "%s",$0}' > "$run/project/Example.md" <<'MD'
 | 正文 | 分词检索 | 2 |
 | 附件 | 文件名匹配 | 3 |
 
+```mermaid
+flowchart LR
+  A[输入] --> B[检索] --> C[结果]
+```
+
 ## 发布前检查
 
 - [x] 保留上次阅读位置

@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>dev.inkstone.markdown</id>
   <name>Inkstone Markdown</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <vendor>Inkstone</vendor>
   <idea-version since-build="252" until-build="253.*"/>
   <description><![CDATA[An offline, source-preserving Markdown editor with live typography, tables, mathematics, diagrams and HTML preview.]]></description>

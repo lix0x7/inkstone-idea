@@ -1,0 +1,51 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { slate, slateDark } from '@radix-ui/colors'
+import { renderGraph } from './graph-layout'
+
+test('短标签不再占 180px，中文按内容分配宽度，长句换行且不丢字', async () => {
+  const sentence = '接口测试过程中应确保任务状态变化及反馈记录的完整性'
+  const { svg, fontSize } = await renderGraph('flowchart LR\nA --> B[生产环境] --> C[' + sentence + ']', false)
+  const doc = new JSDOM(svg, { contentType: 'image/svg+xml' }).window.document
+  const nodes = [...doc.querySelectorAll('g.node')]
+  const widths = nodes.map((n) => Number(n.querySelector('rect')!.getAttribute('width')))
+  assert.ok(widths[0] < 90 && widths[1] > widths[0])
+  assert.ok(widths[1] > 4 * fontSize)
+  const lines = [...nodes[2].querySelectorAll('tspan')].map((line) => line.textContent!)
+  assert.ok(lines.length > 1 && lines.every((line) => line.length * fontSize < widths[2]))
+  assert.equal(lines.join(''), sentence)
+})
+
+test('横竖方向和负坐标视口均保留，返回值与 SVG 实际尺寸一致', async () => {
+  const lr = await renderGraph('graph LR\nA --> B --> C', false)
+  const tb = await renderGraph('graph TB\nA --> B --> C', false)
+  const seq = await renderGraph('sequenceDiagram\n张三->>李四: 你好', false)
+  assert.ok(lr.width > lr.height && tb.height > tb.width)
+  assert.match(seq.svg, /viewBox="-/)
+  for (const { svg, width, height } of [lr, tb, seq]) {
+    const box = svg
+      .match(/viewBox="([^"]+)"/)![1]
+      .split(' ')
+      .map(Number)
+    assert.deepEqual(box.slice(2), [width, height])
+  }
+})
+
+test('亮暗主题并发渲染使用独立的颜色与图表 ID，用户显式设置的颜色有效', async () => {
+  const source = 'flowchart LR\nA --> B\nstyle A fill:#1188cc'
+  const [light, dark] = await Promise.all([renderGraph(source, false), renderGraph(source, true)])
+  assert.ok(light.svg.includes(slate.slate12) && dark.svg.includes(slateDark.slate12))
+  assert.notEqual(light.svg.match(/id="([^"]+)"/)![1], dark.svg.match(/id="([^"]+)"/)![1])
+  assert.equal(light.width, dark.width)
+  assert.equal(light.height, dark.height)
+  for (const { svg } of [light, dark]) {
+    assert.match(svg, /fill="#1188cc"/)
+    assert.doesNotMatch(svg, /var\(|<foreignObject|<script/i)
+  }
+})
+
+test('保持 Mermaid 边数上限', async () => {
+  const chain = Array.from({ length: 502 }, (_, i) => 'n' + i).join('-->')
+  await assert.rejects(renderGraph('flowchart LR\n' + chain, false), { code: 'LIMIT' })
+})

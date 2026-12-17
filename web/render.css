@@ -160,10 +160,6 @@ body.dark .prose {
   height: auto;
   vertical-align: middle;
 }
-.prose .ink-graph {
-  display: block;
-  margin-inline: auto;
-}
 .prose :where(img:not([src]), .footnotes) {
   color: var(--muted);
 }

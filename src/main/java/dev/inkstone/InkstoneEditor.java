@@ -170,6 +170,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             }
             case "edit" -> apply(message);
             case "attach" -> attachments.save(message);
+            case "exportGraph" -> GraphExport.save(project, file, message);
             case "prefs" -> {
                 String value = message.get("value").getAsString();
                 if (value.matches("[01]{5}")) PropertiesComponent.getInstance().setValue(PREFS, value);

@@ -370,36 +370,4 @@ export function inline(source: string): string {
   return clean(md.renderInline(source))
 }
 
-let diagramId = 0
-
-// Mermaid 在需要时加载。图表仅以静态图片呈现，无法渲染时保留可读源码。
-export function hydrate(root: HTMLElement): void {
-  for (const block of root.querySelectorAll<HTMLElement>('pre > code.language-mermaid')) {
-    const source = block.textContent!
-    if (block.dataset.pending || source.length > 24000 || /%%\s*\{|^\s*---/.test(source)) continue
-    block.dataset.pending = '1'
-    import('mermaid')
-      .then(async ({ default: mermaid }) => {
-        if (!block.isConnected) return
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'stricter',
-          suppressErrorRendering: true,
-          theme: document.body.classList.contains('dark') ? 'dark' : 'neutral',
-          maxEdges: 500
-        })
-        const { svg } = await mermaid.render('inkGraph' + ++diagramId, source)
-        if (!block.isConnected) return
-        const image = document.createElement('img')
-        image.className = 'ink-graph'
-        const line = block.parentElement!.dataset.line
-        if (line) image.dataset.line = line
-        image.alt = source
-        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
-        block.parentElement!.replaceWith(image)
-      })
-      .catch((error) => {
-        block.title = String(error)
-      })
-  }
-}
+export { hydrate } from './graphs'

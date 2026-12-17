@@ -1,0 +1,141 @@
+/* 图表留在文档流内，宽图只借用当前编辑区的空白，不扩大整个文档。 */
+.ink-diagram {
+  padding-block: 30px 8px;
+  cursor: default;
+  user-select: none;
+  min-width: 0;
+}
+#editor .FencedCode:has(> .ink-diagram) > :is(.copy-code, select) {
+  display: none;
+}
+.graph-panel {
+  position: relative;
+}
+.graph-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--slate-7) transparent;
+}
+.prose .graph-scroll > .ink-graph {
+  display: block;
+  margin-inline: auto;
+  max-width: none;
+  cursor: zoom-in;
+  touch-action: pan-x pan-y;
+}
+.prose .graph-scroll > .ink-graph.panning {
+  cursor: grabbing;
+}
+.graph-panel:where(.left-more, .right-more) .graph-scroll {
+  --graph-start: black;
+  --graph-end: black;
+  mask-image: linear-gradient(to right, var(--graph-start), black 26px, black calc(100% - 26px), var(--graph-end));
+}
+.graph-panel.left-more .graph-scroll {
+  --graph-start: transparent;
+}
+.graph-panel.right-more .graph-scroll {
+  --graph-end: transparent;
+}
+.graph-panel.cut .graph-scroll::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 30px;
+  height: 64px;
+  max-height: 30%;
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--paper));
+}
+.graph-fold,
+.graph-tools,
+.graph-message {
+  font: 12px/1.5 var(--text-font);
+  color: var(--muted);
+}
+.graph-fold {
+  gap: 4px;
+  margin: auto;
+  height: 30px;
+}
+.graph-message {
+  margin: auto;
+  padding: 6px;
+  text-align: center;
+  color: var(--amber-11);
+}
+.graph-tools,
+.graph-formats {
+  position: absolute;
+  display: flex;
+  background: var(--paper);
+  border: 0.5px solid var(--line);
+  padding: 2px;
+  border-radius: 6px;
+  z-index: 2;
+}
+.graph-tools {
+  top: -30px;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.ink-diagram:hover .graph-tools,
+.graph-tools:focus-within,
+.graph-panel.failed .graph-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.graph-tools button {
+  padding: 5px;
+  font: inherit;
+  color: inherit;
+}
+.graph-tools button svg,
+.graph-fold svg {
+  width: 15px;
+  height: 15px;
+}
+.graph-tools button:focus-visible,
+.graph-fold:focus-visible,
+.ink-graph:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.graph-formats {
+  top: calc(100% + 3px);
+  right: 0;
+  flex-direction: column;
+  min-width: 66px;
+}
+.graph-panel:not(.ready) .graph-tools button:not([title='编辑源码'], [title='复制源码']) {
+  display: none;
+}
+.graph-panel:not(.ready) .graph-scroll {
+  user-select: text;
+  cursor: text;
+}
+@media print {
+  .graph-tools,
+  .graph-fold,
+  .graph-scroll::after {
+    display: none;
+  }
+  .graph-panel {
+    margin-inline: 0 !important;
+  }
+  .graph-panel .graph-scroll {
+    mask-image: none;
+    max-height: none !important;
+    overflow: visible;
+  }
+  .prose .graph-scroll > .ink-graph {
+    max-width: 100%;
+  }
+}
+
+.graph-draft > pre,
+.graph-draft .graph-scroll > pre {
+  display: none;
+}

@@ -4,8 +4,8 @@ import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { render, inline, hydrate } from './render'
 
-export function enhance(root: HTMLElement) {
-  hydrate(root)
+export function enhance(root: HTMLElement, view: EditorView) {
+  hydrate(root, view)
   for (const image of root.querySelectorAll<HTMLImageElement>('img[data-local]')) {
     try {
       image.dataset.local = decodeURIComponent(image.dataset.local!)
@@ -33,6 +33,12 @@ class Preview extends WidgetType {
     const html = (this.block ? render : inline)(this.source)
     if (html.trim()) el.innerHTML = html
     else el.textContent = this.source
+    if (this.kind === 'graph-draft') {
+      requestAnimationFrame(() => {
+        if (el.isConnected) hydrate(el, view, this.source.length)
+      })
+      return el
+    }
     if (this.kind === 'FencedCode' && el.querySelector('pre code')) {
       const info = this.source.match(/^(?:`{3,}|~{3,})[ \t]*([^\s]*)/)!
       const language = document.createElement('select')
@@ -111,7 +117,7 @@ class Preview extends WidgetType {
       view.focus()
     }
     requestAnimationFrame(() => {
-      if (el.isConnected) enhance(el)
+      if (el.isConnected) enhance(el, view)
     })
     return el
   }
@@ -187,7 +193,23 @@ function blocks(state: EditorState) {
         name === 'Blockquote' ||
         name === 'Paragraph'
       ) {
-        if (to - from > 80000 || touches(state, from, to)) return
+        if (to - from > 80000) return
+        if (touches(state, from, to)) {
+          // 只在正在编辑的 Mermaid 围栏下方保留预览，源码光标仍由 CodeMirror 管理。
+          if (
+            name === 'FencedCode' &&
+            state.selection.main.empty &&
+            to - from <= 24000 &&
+            /^(?:`{3,}|~{3,})[ \t]*mermaid\s*$/.test(state.doc.lineAt(from).text) &&
+            /^(?:`{3,}|~{3,})\s*$/.test(state.doc.lineAt(to).text)
+          ) {
+            const source = state.sliceDoc(from, to)
+            const widget = new Preview(source, true, 'graph-draft')
+            out.push(Decoration.widget({ block: true, side: 1, widget }).range(to))
+            return false
+          }
+          return
+        }
         const start = state.doc.lineAt(from)
         if (start.from !== from || state.doc.lineAt(to).to !== to) return
         if (name === 'Paragraph' && !start.text.startsWith('$$')) return

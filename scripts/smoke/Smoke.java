@@ -83,7 +83,14 @@ public final class Smoke implements StartupActivity.DumbAware {
         verify("Initial source", original);
         check(!editor.isModified() && bytes.equals(Files.readString(path)), "No changes on open");
         await("Table rendered", () -> js("!!document.querySelector('#editor table')").getAsBoolean());
+        await("Mermaid rendered", () -> js("document.querySelector('#editor .ink-graph')?.naturalWidth > 0").getAsBoolean());
         capture(dir, "write");
+        click("#editor .ink-graph");
+        await("Mermaid viewer", () -> js("!!document.querySelector('dialog.graph-viewer[open]')").getAsBoolean());
+        click(".graph-viewer [aria-label=放大]");
+        check(js("parseInt(document.querySelector('.graph-scale').value) > 110").getAsBoolean(), "Zoom Mermaid");
+        click(".graph-viewer [aria-label=关闭]");
+        verify("Viewing a diagram preserves source", original);
 
         // 通过当前 JCEF 实例的输入通道编辑，校验整个文档，包含未知标记和末尾换行。
         int caret = original.indexOf("搜索");
