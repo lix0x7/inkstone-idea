@@ -88,6 +88,8 @@ import './graph-viewer.css'
 type Message = {
   id: string
   prefs?: string
+  outline?: boolean
+  visible: boolean
   type: string
   text: string
   generation: number
@@ -319,26 +321,61 @@ function jump(anchor: number) {
   view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
   view.focus()
 }
-function toc() {
-  if (outline.hidden) return
-  outline.replaceChildren()
-  let fence = ''
-  for (let i = 1; i <= view.state.doc.lines; i++) {
-    const row = view.state.doc.line(i)
-    const marker = row.text.match(/^ {0,3}(`{3,}|~{3,})/)
-    if (marker) fence = fence ? (marker[1].startsWith(fence) ? '' : fence) : marker[1]
-    const m = !fence && row.text.match(/^ {0,3}(#{1,6})\s+(.+)/)
-    if (!m) continue
-    const b = document.createElement('button')
-    b.textContent = m[2].replace(/\s+#+$/, '')
-    b.style.paddingLeft = m[1].length * 12 + 'px'
-    b.title = b.textContent
-    b.onclick = () => jump(Math.min(row.from, view.state.doc.length))
-    outline.append(b)
+// 只有用户点击才向宿主写入偏好。初始化和跨标签通知都只更新当前视图。
+function toc(visible = !outline.hidden) {
+  if (outline.hidden === visible) {
+    outline.hidden = !visible
+    view.requestMeasure()
   }
-  if (!outline.childElementCount) outline.textContent = '暂无标题'
+  $('[data-act="outline"]').setAttribute('aria-pressed', String(visible))
+  outline.onscroll = null
+  if (!visible) return
+  const doc = view.state.doc
+  const headings: number[] = []
+  const heading = /^ {0,3}(#{1,6})\s+(.+)/
+  let fence = '',
+    line = 0
+  for (const text of doc.iterLines()) {
+    line++
+    const marker = text.match(/^ {0,3}(`{3,}|~{3,})/)
+    if (marker) fence = fence ? (marker[1].startsWith(fence) ? '' : fence) : marker[1]
+    if (!fence && heading.test(text)) headings.push(line)
+  }
+  if (!headings.length) {
+    outline.textContent = '暂无标题'
+    return
+  }
+  // 全局开启后，超长文档也只为当前视口附近的标题创建按钮。
+  const list = document.createElement('div')
+  const virtual = headings.length > 500
+  const height = 32
+  const count = virtual ? Math.ceil(outline.clientHeight / height) + 64 : headings.length
+  let start = -1
+  const draw = () => {
+    const page = Math.floor(outline.scrollTop / (32 * height))
+    const first = Math.max(0, Math.min(headings.length - count, (page - 1) * 32))
+    if (start === first) return
+    start = first
+    const end = Math.min(headings.length, first + count)
+    list.style.paddingBlock = first * height + 'px ' + (headings.length - end) * height + 'px'
+    list.replaceChildren()
+    for (let i = first; i < end; i++) {
+      const row = doc.line(headings[i])
+      const m = row.text.match(heading)!
+      const b = document.createElement('button')
+      b.textContent = m[2].replace(/\s+#+$/, '')
+      b.style.paddingLeft = m[1].length * 12 + 'px'
+      if (virtual) b.style.height = height + 'px'
+      b.title = b.textContent
+      b.onclick = () => jump(Math.min(row.from, view.state.doc.length))
+      list.append(b)
+    }
+  }
+  draw()
+  outline.replaceChildren(list)
+  if (virtual) outline.onscroll = draw
 }
-function details() {
+function details(visible = !outline.hidden) {
   if (!large) {
     const count =
       view.state.doc
@@ -346,7 +383,7 @@ function details() {
         .match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{Script=Latin}\p{N}]+/gu)?.length || 0
     $('#counter').textContent = count.toLocaleString() + ' 字　' + Math.max(1, Math.ceil(count / 400)) + ' 分钟'
   } else $('#counter').textContent = view.state.doc.lines.toLocaleString() + ' 行'
-  toc()
+  toc(visible)
   preview()
 }
 
@@ -367,9 +404,9 @@ function action(key: string) {
     return
   }
   if (key === 'outline') {
-    outline.hidden = !outline.hidden
-    $('[data-act="outline"]').setAttribute('aria-pressed', String(!outline.hidden))
-    toc()
+    const visible = Boolean(outline.hidden)
+    window.hostPost?.({ type: 'outline', visible })
+    toc(visible)
   } else if (key === 'reload' && pending) {
     const snapshot = pending
     pending = undefined
@@ -596,7 +633,7 @@ function init(m: Message) {
     })
   })
   setMode(mode)
-  details()
+  details(m.type === 'init' ? (m.outline ?? false) : !outline.hidden)
   const title = mode === 'write' && m.text.match(/^#{1,6} /)
   view.dispatch({ selection: { anchor: title ? title[0].length : 0 } })
   view.focus()
@@ -606,6 +643,10 @@ function init(m: Message) {
 window.receive = (m) => {
   if (m.type === 'init') {
     init(m)
+    return
+  }
+  if (m.type === 'outline') {
+    if (outline.hidden === m.visible) toc(m.visible)
     return
   }
   if (m.type === 'attached') {

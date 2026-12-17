@@ -16,6 +16,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.*;
 import com.intellij.ui.jcef.*;
+import com.intellij.util.messages.Topic;
 import org.jetbrains.annotations.NotNull;
 import javax.swing.*;
 import java.beans.*;
@@ -32,6 +33,9 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     private final Document doc;
     private final Attachments attachments;
     private static final String PREFS = "dev.inkstone.appearance";
+    private static final String OUTLINE = "dev.inkstone.outline";
+    private static final Topic<Runnable> OUTLINE_CHANGED =
+        Topic.create(OUTLINE, Runnable.class, Topic.BroadcastDirection.NONE);
     private final PropertyChangeSupport events = new PropertyChangeSupport(this);
     private final JBCefBrowser browser = new JBCefBrowser();
     private final JBCefJSQuery bridge = JBCefJSQuery.create((JBCefBrowserBase) browser);
@@ -77,12 +81,16 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
                 later(InkstoneEditor.this::checkModified);
             }
         }, this);
-        ApplicationManager.getApplication().getMessageBus().connect(this)
-            .subscribe(FileDocumentManagerListener.TOPIC, new FileDocumentManagerListener() {
-                @Override public void beforeDocumentSaving(@NotNull Document saved) {
-                    if (saved == doc) later(InkstoneEditor.this::checkModified);
-                }
-            });
+        var connection = ApplicationManager.getApplication().getMessageBus().connect(this);
+        connection.subscribe(FileDocumentManagerListener.TOPIC, new FileDocumentManagerListener() {
+            @Override public void beforeDocumentSaving(@NotNull Document saved) {
+                if (saved == doc) later(InkstoneEditor.this::checkModified);
+            }
+        });
+        // 同一 IDE 的所有项目共享大纲开关，标题和阅读位置仍由各编辑器维护。
+        connection.subscribe(OUTLINE_CHANGED, () -> {
+            if (ready && !closed) send("outline", "visible", PropertiesComponent.getInstance().getBoolean(OUTLINE, false));
+        });
         String channel = bridge.inject("JSON.stringify(message)");
         CompletableFuture.supplyAsync(() -> {
             try (InputStream page = getClass().getResourceAsStream("/inkstone.html")) {
@@ -122,6 +130,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     private void snapshot(String type) {
         send(type, "text", doc.getText(), "generation", generation, "accepted", accepted,
             "prefs", PropertiesComponent.getInstance().getValue(PREFS, ""),
+            "outline", PropertiesComponent.getInstance().getBoolean(OUTLINE, false),
             "dark", !com.intellij.ui.JBColor.isBright(), "readonly", !doc.isWritable() || !file.isWritable(), "name", file.getName());
     }
 
@@ -171,6 +180,13 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             case "edit" -> apply(message);
             case "attach" -> attachments.save(message);
             case "exportGraph" -> GraphExport.save(project, file, message);
+            case "outline" -> {
+                boolean visible = message.get("visible").getAsBoolean();
+                var prefs = PropertiesComponent.getInstance();
+                if (prefs.getBoolean(OUTLINE, false) == visible) return;
+                prefs.setValue(OUTLINE, visible, false);
+                ApplicationManager.getApplication().getMessageBus().syncPublisher(OUTLINE_CHANGED).run();
+            }
             case "prefs" -> {
                 String value = message.get("value").getAsString();
                 if (value.matches("[01]{5}")) PropertiesComponent.getInstance().setValue(PREFS, value);

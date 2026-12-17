@@ -183,6 +183,54 @@ try {
   assert.equal(await pos(), 36)
   await mode('write')
   await testGraphs(page, init, mode)
+  // 全局通知只改变侧栏，不能触发编辑或反向覆盖其他标签的偏好。
+  const outline = await page.evaluate(async () => {
+    const sent = []
+    window.hostPost = (m) => sent.push(m)
+    const text = '# 目录\n\n```md\n# 代码块\n```\n\n' + '## 标题\n'.repeat(20000) + '# 末尾'
+    window.receive({
+      type: 'init',
+      text,
+      accepted: 0,
+      generation: 0,
+      dark: false,
+      readonly: true,
+      outline: true,
+      prefs: '01000'
+    })
+    const pane = document.querySelector('aside')
+    const btn = document.querySelector('[data-act=outline]')
+    const labels = () => [...pane.querySelectorAll('button')].map((b) => b.title)
+    const first = labels()
+    pane.scrollTop = pane.scrollHeight
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const last = labels().at(-1)
+    pane.querySelector('button:last-child').click()
+    const offset = inkView.state.selection.main.head
+    window.receive({ type: 'outline', visible: false })
+    const hidden = pane.hidden && btn.getAttribute('aria-pressed') === 'false'
+    btn.click()
+    const on = !pane.hidden && btn.getAttribute('aria-pressed') === 'true'
+    btn.click()
+    delete window.hostPost
+    document.body.classList.remove('serif')
+    return {
+      first,
+      last,
+      hidden,
+      on,
+      sent,
+      unchanged: inkView.state.doc.toString() === text,
+      jump: offset === text.lastIndexOf('# 末尾')
+    }
+  })
+  assert.ok(outline.first.length < 150 && outline.first[0] === '目录' && !outline.first.includes('代码块'))
+  assert.equal(outline.last, '末尾')
+  assert.ok(outline.hidden && outline.on && outline.unchanged && outline.jump)
+  assert.deepEqual(outline.sent, [
+    { type: 'outline', visible: true },
+    { type: 'outline', visible: false }
+  ])
   await init('before\n')
   await page.evaluate(() => {
     window.hostPost = (m) => (window.sent ??= []).push(m)

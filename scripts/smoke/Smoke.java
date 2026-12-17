@@ -1,6 +1,7 @@
 package dev.inkstone.smoke;
 
 import com.google.gson.*;
+import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.application.ApplicationInfo;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.PathManager;
@@ -53,6 +54,22 @@ public final class Smoke implements StartupActivity.DumbAware {
         });
     }
 
+    private void connect(FileEditor target) throws Exception {
+        var field = target.getClass().getDeclaredField("browser");
+        field.setAccessible(true);
+        var browser = (JBCefBrowser) field.get(target);
+        await("JCEF created", browser::isCefBrowserCreated);
+        client = browser.getCefBrowser().getDevToolsClient();
+        // 浏览器创建后先有一个空白页，异步加载编辑器时该页的执行上下文会被销毁。
+        await("Page loaded", () -> {
+            try { return js("document.readyState === 'complete' && !!window.inkView").getAsBoolean(); }
+            catch (ExecutionException ex) {
+                if (ex.getMessage().contains("Inspected target navigated or closed")) return false;
+                throw ex;
+            }
+        });
+    }
+
     private void run(Project project, Path dir) throws Exception {
         Path path = dir.resolve("project/Example.md");
         String bytes = Files.readString(path);
@@ -67,19 +84,7 @@ public final class Smoke implements StartupActivity.DumbAware {
             doc = files.getDocument(file);
         });
         log.append("Default editor: ").append(editor.getClass().getName()).append('\n');
-        var field = editor.getClass().getDeclaredField("browser");
-        field.setAccessible(true);
-        var browser = (JBCefBrowser) field.get(editor);
-        await("JCEF created", browser::isCefBrowserCreated);
-        client = browser.getCefBrowser().getDevToolsClient();
-        // 浏览器创建后先有一个空白页，异步加载编辑器时该页的执行上下文会被销毁。
-        await("Page loaded", () -> {
-            try { return js("document.readyState === 'complete' && !!window.inkView").getAsBoolean(); }
-            catch (ExecutionException ex) {
-                if (ex.getMessage().contains("Inspected target navigated or closed")) return false;
-                throw ex;
-            }
-        });
+        connect(editor);
         verify("Initial source", original);
         check(!editor.isModified() && bytes.equals(Files.readString(path)), "No changes on open");
         await("Table rendered", () -> js("!!document.querySelector('#editor table')").getAsBoolean());
@@ -127,6 +132,9 @@ public final class Smoke implements StartupActivity.DumbAware {
             }
         }
         check(external.equals(Files.readString(path)), "Unchanged bytes after mode switches");
+        // 切回书写模式后，等待复选框上方的图表完成布局再计算点击坐标。
+        await("Diagram restored", () -> js("document.querySelector('#editor .ink-graph')?.naturalWidth > 0").getAsBoolean());
+        js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
         click("#editor input[type=checkbox]");
         verify("Task toggled", refreshed.replace("[x]", "[ ]"));
         js("hostPost({type:'undo'}); true");
@@ -157,6 +165,8 @@ public final class Smoke implements StartupActivity.DumbAware {
         js("hostPost({type:'undo'}); true");
         verify("Undo attachment", refreshed);
         app.invokeAndWait(() -> files.saveDocument(doc));
+        verifyOutline(project, dir);
+        verify("Outline changes preserve original document", refreshed);
         check(external.equals(Files.readString(path)), "Final disk content");
 
         for (int bytesCount : new int[]{102400,1048576,10485760}) {
@@ -177,6 +187,44 @@ public final class Smoke implements StartupActivity.DumbAware {
             return result[0];
         });
         app.invokeAndWait(() -> manager.closeFile(file));
+    }
+
+    // 两个真实编辑器共享大纲开关，各自的标题和 Markdown 正文互不影响。
+    private void verifyOutline(Project project, Path dir) throws Exception {
+        var prefs = PropertiesComponent.getInstance();
+        String toggle = "button[data-act=outline]";
+        String hidden = "document.querySelector('aside').hidden && !!document.querySelector('[data-act=outline][aria-pressed=false]')";
+        check(js(hidden).getAsBoolean(), "Outline starts hidden");
+        click(toggle);
+        await("Outline enabled globally", () -> prefs.getBoolean("dev.inkstone.outline", false)
+            && js("!!document.querySelector('aside:not([hidden]) button')").getAsBoolean());
+
+        String content = "# 第二份文档\n\n正文\n";
+        Path path = Files.writeString(dir.resolve("project/Outline.md"), content);
+        var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+        var app = ApplicationManager.getApplication();
+        var manager = FileEditorManager.getInstance(project);
+        var first = client;
+        var second = new FileEditor[1];
+        app.invokeAndWait(() -> {
+            manager.openFile(file, true);
+            second[0] = manager.getSelectedEditor(file);
+        });
+        try {
+            connect(second[0]);
+            await("New editor inherits outline with its own headings", () -> js(
+                "document.querySelector('aside:not([hidden])')?.textContent === '第二份文档' && "
+                + "!!document.querySelector('[data-act=outline][aria-pressed=true]')").getAsBoolean());
+            click(toggle);
+            await("Outline disabled globally", () -> !prefs.getBoolean("dev.inkstone.outline", false)
+                && js(hidden).getAsBoolean());
+            check(!second[0].isModified() && content.equals(Files.readString(path))
+                && content.equals(js("inkView.state.doc.toString()").getAsString()), "Second document unchanged");
+        } finally {
+            client = first;
+            app.invokeAndWait(() -> manager.closeFile(file));
+        }
+        await("Existing editor follows outline change", () -> js(hidden).getAsBoolean());
     }
 
     // 从 IDE 打开本地文件计时，到页面文档完整且绘制两帧；每次写入都校验 JVM 文档。
