@@ -54,11 +54,18 @@ public final class Smoke implements StartupActivity.DumbAware {
         });
     }
 
-    private void connect(FileEditor target) throws Exception {
+    private JBCefBrowser browserOf(FileEditor target) throws Exception {
         var field = target.getClass().getDeclaredField("browser");
         field.setAccessible(true);
-        var browser = (JBCefBrowser) field.get(target);
-        await("JCEF created", browser::isCefBrowserCreated);
+        return (JBCefBrowser) field.get(target);
+    }
+
+    private void connect(FileEditor target) throws Exception {
+        await("JCEF created", () -> {
+            var current = browserOf(target);
+            return current != null && current.isCefBrowserCreated();
+        });
+        var browser = browserOf(target);
         client = browser.getCefBrowser().getDevToolsClient();
         // 浏览器创建后先有一个空白页，异步加载编辑器时该页的执行上下文会被销毁。
         await("Page loaded", () -> {
@@ -173,6 +180,7 @@ public final class Smoke implements StartupActivity.DumbAware {
             benchmark(project, dir, bytesCount);
         }
         app.invokeAndWait(() -> manager.openFile(file, true));
+        connect(editor);
         // 选择的编辑器、文档和光标位置均需匹配，防止跳转仅打开标签。
         js("hostPost({type:'native',offset:3}); true");
         await("Native editor and caret offset 3", () -> {
@@ -204,7 +212,7 @@ public final class Smoke implements StartupActivity.DumbAware {
         var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
         var app = ApplicationManager.getApplication();
         var manager = FileEditorManager.getInstance(project);
-        var first = client;
+        js("inkView.dispatch({selection:{anchor:18,head:9}});true");
         var second = new FileEditor[1];
         app.invokeAndWait(() -> {
             manager.openFile(file, true);
@@ -212,6 +220,7 @@ public final class Smoke implements StartupActivity.DumbAware {
         });
         try {
             connect(second[0]);
+            await("Background editor released its browser", () -> browserOf(editor) == null);
             await("New editor inherits outline with its own headings", () -> js(
                 "document.querySelector('aside:not([hidden])')?.textContent === '第二份文档' && "
                 + "!!document.querySelector('[data-act=outline][aria-pressed=true]')").getAsBoolean());
@@ -221,9 +230,11 @@ public final class Smoke implements StartupActivity.DumbAware {
             check(!second[0].isModified() && content.equals(Files.readString(path))
                 && content.equals(js("inkView.state.doc.toString()").getAsString()), "Second document unchanged");
         } finally {
-            client = first;
             app.invokeAndWait(() -> manager.closeFile(file));
         }
+        connect(editor);
+        check(js("inkView.state.selection.main.anchor===18 && inkView.state.selection.main.head===9").getAsBoolean(),
+            "Restored selection after sleep");
         await("Existing editor follows outline change", () -> js(hidden).getAsBoolean());
     }
 
@@ -237,7 +248,6 @@ public final class Smoke implements StartupActivity.DumbAware {
         Files.writeString(path, initial);
         var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
         long started = System.nanoTime();
-        var originalClient = client;
         var bench = new FileEditor[1];
         app.invokeAndWait(() -> {
             manager.openFile(file, true);
@@ -248,12 +258,8 @@ public final class Smoke implements StartupActivity.DumbAware {
         });
         try {
             Document target = FileDocumentManager.getInstance().getCachedDocument(file);
-            var field = bench[0].getClass().getDeclaredField("browser");
-            field.setAccessible(true);
-            var browser = (JBCefBrowser)field.get(bench[0]);
             long deadline = started + 25_000_000_000L;
-            while (!browser.isCefBrowserCreated() && System.nanoTime() < deadline) Thread.sleep(10);
-            client = browser.getCefBrowser().getDevToolsClient();
+            connect(bench[0]);
             while (true) {
                 if (System.nanoTime() > deadline) throw new AssertionError("Loading " + size + " bytes");
                 try {
@@ -299,7 +305,6 @@ public final class Smoke implements StartupActivity.DumbAware {
             long cost = (System.nanoTime()-burst)/1_000_000;
             check(expected.equals(Files.readString(path)), "100 queued inserts and save, bytes="+size+" elapsedMs="+cost);
         } finally {
-            client = originalClient;
             app.invokeAndWait(() -> manager.closeFile(file));
         }
     }
@@ -346,7 +351,7 @@ public final class Smoke implements StartupActivity.DumbAware {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (!predicate.ok()) {
             if (System.nanoTime() >= deadline) throw new AssertionError("Timed out: " + name + ", IDE=" + doc.getText()
-                + ", JS=" + js("window.inkView?.state.doc.toString() ?? document.body.innerText.slice(0, 200)"));
+                + ", JS=" + js("[document.readyState,location.protocol,typeof window.receive,typeof window.hostPost,window.inkView?.state.doc.length].join(',')"));
             Thread.sleep(100);
         }
         log.append("OK ").append(name).append('\n');

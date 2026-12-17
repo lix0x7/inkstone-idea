@@ -1,6 +1,6 @@
 {
   "name": "inkstone-idea",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Offline Markdown editing for IntelliJ Platform",
   "scripts": {

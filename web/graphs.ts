@@ -4,21 +4,27 @@ import { ArrowRightLeft, ChevronDown, ChevronUp, CodeXml, Copy, Download, Maximi
 import { renderGraph } from './graph-layout'
 import { openGraph, closeGraph, type GraphViewState } from './graph-viewer'
 import { exportGraph } from './graph-export'
+import { observeMedia } from './media'
 
 type Diagram = Awaited<ReturnType<typeof renderGraph>>
-type Reading = {
+type SavedGraph = {
   viewer: GraphViewState
   expanded?: boolean
   left?: number
   rotated?: boolean
-  previous?: string
-  split?: WeakRef<HTMLElement>
 }
+export type GraphPositions = [number, SavedGraph][]
+type Reading = SavedGraph & { previous?: WeakRef<Diagram> }
+// 按 UTF-16 上界计入源码和 SVG，不缓存超过预算的单图。
+const budget = 2 * 1024 * 1024
 const cache = new Map<string, Diagram>()
 let positions = new Map<number, Reading>()
 let queue = Promise.resolve()
 let cacheBytes = 0
-const frames = new WeakMap<HTMLElement, { source: string; draw: () => void; layout: () => void }>()
+const frames = new WeakMap<
+  HTMLElement,
+  { draw: () => void; layout: () => void; hide: (dispose?: boolean) => void }
+>()
 let viewport: ResizeObserver | undefined
 
 // 按围栏在文档中的实际位置保存状态，避免内容相同的两张图共享展开和缩放。
@@ -32,6 +38,22 @@ export function mapGraphs(changes: ChangeDesc) {
   positions = next
 }
 
+// 休眠时只带走主动调整过的图表状态，不序列化图像、源码或上一帧引用。
+export function saveGraphPositions(): GraphPositions {
+  closeGraph()
+  const saved: GraphPositions = []
+  for (const [at, { viewer, expanded, left, rotated }] of positions) {
+    if (!expanded && !left && !rotated && viewer.zoom == null) continue
+    saved.push([at, { viewer, expanded, left, rotated }])
+    if (saved.length === 64) break
+  }
+  return saved
+}
+
+export function restoreGraphPositions(data: GraphPositions) {
+  positions = new Map(data)
+}
+
 export function resetGraphs() {
   closeGraph()
   viewport?.disconnect()
@@ -41,8 +63,14 @@ export function resetGraphs() {
   cacheBytes = 0
 }
 
+export function graphsReady() {
+  return queue
+}
+
 export function refreshGraphs() {
-  for (const box of document.querySelectorAll<HTMLElement>('.ink-diagram')) frames.get(box)?.draw()
+  for (const box of document.querySelectorAll<HTMLElement>('.ink-diagram')) {
+    if (box.classList.contains('active')) frames.get(box)?.draw()
+  }
 }
 
 // 小图保持自然尺寸。大图用完两侧空白后再缩小，低于正文可读下限时只在图内横向滚动。
@@ -110,14 +138,14 @@ function gestures(image: HTMLImageElement, scroll: HTMLElement, open: (event?: M
   }
 }
 
-function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?: EditorView) {
-  const pre = code.parentElement!
-  const source = code.textContent!
-  const line = Number(pre.dataset.line) || 1
-  const split = root.tagName === 'ARTICLE'
+function mount(box: HTMLElement, root: HTMLElement, draftLength: number, view?: EditorView) {
+  const pre = box.firstElementChild as HTMLElement
+  const source = pre.textContent!
+  const split = root.closest('article')
   const position = () => {
     if (!view) return 0
     const doc = view.state.doc
+    const line = Number(box.dataset.line) || 1
     const base = split ? 1 : doc.lineAt(view.posAtDOM(root) - draftLength).number
     return doc.line(Math.min(doc.lines, base + line - 1)).from
   }
@@ -125,24 +153,6 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
   const state: Reading = (view && positions.get(at)) || { viewer: {} }
   if (view) positions.set(at, state)
 
-  // 分屏重绘时复用未改动的图，避免重复解码及横向位置闪回。离开分屏后不持有 DOM。
-  const prior = split && state.split?.deref()
-  if (
-    prior &&
-    !prior.isConnected &&
-    prior.dataset.line === pre.dataset.line &&
-    frames.get(prior)?.source === source &&
-    prior.classList.contains('is-dark') === document.body.classList.contains('dark')
-  ) {
-    pre.replaceWith(prior)
-    frames.get(prior)!.layout()
-    return
-  }
-
-  const box = document.createElement('div')
-  box.className = 'ink-diagram'
-  box.contentEditable = 'false'
-  if (pre.dataset.line) box.dataset.line = pre.dataset.line
   box.innerHTML =
     '<div class="graph-panel"><div class="graph-scroll"></div><div class="graph-tools" role="group" aria-label="图表操作"></div><button class="graph-fold" hidden></button><button class="graph-message" hidden></button></div>'
   const panel = box.firstElementChild as HTMLElement
@@ -153,13 +163,11 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
   const image = document.createElement('img')
   image.className = 'ink-graph'
   image.alt = 'Mermaid 图表'
-  const host = split ? root : view?.scrollDOM
+  const host = split || view?.scrollDOM
   let current: Diagram | undefined
   let ticket = 0,
     errorLine = 0,
     errorColumn = 0
-  pre.replaceWith(box)
-  pre.removeAttribute('data-line')
   scroll.append(pre)
   box.onmousedown = (e) => {
     e.stopPropagation()
@@ -172,10 +180,13 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
     if (!host || !box.isConnected || !current || !box.clientWidth) return
     const col = box.getBoundingClientRect()
     const pane = host.getBoundingClientRect()
-    const extra =
-      box.parentElement === root && (split || draftLength || root.classList.contains('FencedCode'))
-        ? Math.max(0, Math.floor(Math.min(col.left - pane.left, pane.left + host.clientWidth - col.right)) - 16)
-        : 0
+    const extra = (
+      split
+        ? box.parentElement === split || box.parentElement?.classList.contains('preview-block')
+        : box.parentElement === root && (draftLength || root.classList.contains('FencedCode'))
+    )
+      ? Math.max(0, Math.floor(Math.min(col.left - pane.left, pane.left + host.clientWidth - col.right)) - 16)
+      : 0
     const size = graphSize(current, col.width + 2 * extra, parseFloat(getComputedStyle(box).fontSize))
     const margin = Math.max(0, Math.min(extra, Math.ceil((size.width - col.width) / 2)))
     panel.style.marginInline = -margin + 'px'
@@ -312,20 +323,20 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
   }
 
   function show(graph: Diagram, key?: string) {
-    if (key) {
-      state.previous = key
-      if (split) state.split = new WeakRef(box)
-    }
+    if (key) state.previous = new WeakRef(graph)
     if (current === graph) return
     current = graph
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(graph.svg)
+    scroll.style.height = ''
     scroll.replaceChildren(image)
     panel.classList.add('ready')
     layout()
   }
   // 总是串行调用 Mermaid，避免不同图和主题的全局配置相互影响。复用渲染结果并限制缓存占用。
+  let timer = 0
   function draw() {
-    state.split = undefined
+    observer?.observe(box)
+    window.clearTimeout(timer)
     const dark = document.body.classList.contains('dark')
     box.classList.toggle('is-dark', dark)
     const version = ++ticket
@@ -340,10 +351,12 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
     errorLine = errorColumn = 0
     const hit = cache.get(key)
     if (hit) {
+      cache.delete(key)
+      cache.set(key, hit)
       show(hit, key)
       return
     }
-    const last = state.previous && cache.get(state.previous)
+    const last = state.previous?.deref()
     if (last) show(last)
     const enqueue = () => {
       queue = queue
@@ -353,12 +366,15 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
           if (!graph) {
             graph = await renderGraph(body, dark)
             if (!box.isConnected || ticket !== version) return
-            cache.set(key, graph)
-            cacheBytes += graph.svg.length
-            while (cache.size > 64 || cacheBytes > 6000000) {
-              const oldest = cache.keys().next().value!
-              cacheBytes -= cache.get(oldest)!.svg.length
-              cache.delete(oldest)
+            const bytes = 2 * (key.length + graph.svg.length)
+            if (bytes <= budget) {
+              cache.set(key, graph)
+              cacheBytes += bytes
+              while (cache.size > 24 || cacheBytes > budget) {
+                const oldest = cache.keys().next().value!
+                cacheBytes -= 2 * (oldest.length + cache.get(oldest)!.svg.length)
+                cache.delete(oldest)
+              }
             }
           }
           show(graph, key)
@@ -381,16 +397,24 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
         })
     }
     if (draftLength)
-      window.setTimeout(() => {
+      timer = window.setTimeout(() => {
         if (box.isConnected) enqueue()
       }, 180)
     else enqueue()
   }
-  frames.set(box, { source, draw, layout })
-  if (host && window.ResizeObserver) {
-    const observer = new ResizeObserver(layout)
-    observer.observe(box)
-    // 同一编辑器共享视口监听，响应分屏、侧栏与窗口变动。
+  // 离屏时撤销尚未执行的任务，卸载图像并保留滚动高度。再次进入时按原位置恢复。
+  const observer = host && window.ResizeObserver ? new ResizeObserver(layout) : undefined
+  function hide(dispose?: boolean) {
+    observer?.disconnect()
+    window.clearTimeout(timer)
+    ticket++
+    if (!current) return
+    if (!dispose && box.isConnected) scroll.style.height = scroll.clientHeight + 'px'
+    image.removeAttribute('src')
+    image.remove()
+    current = undefined
+  }
+  if (host && observer) {
     if (!viewport) {
       viewport = new ResizeObserver(() => {
         for (const el of document.querySelectorAll<HTMLElement>('.ink-diagram')) frames.get(el)?.layout()
@@ -398,13 +422,29 @@ function mount(code: HTMLElement, root: HTMLElement, draftLength: number, view?:
     }
     viewport.observe(host)
   }
+  frames.set(box, { draw, layout, hide })
   draw()
 }
 
-export function hydrate(root: HTMLElement, view?: EditorView, draftLength = 0) {
+export function hydrate(root: HTMLElement, view?: EditorView, draftLength = 0, printing = false) {
+  const host = root.closest('article') || view?.scrollDOM
   for (const block of root.querySelectorAll<HTMLElement>('pre > code.language-mermaid')) {
     const source = block.textContent!
     if (block.closest('.ink-diagram') || source.length > 24000 || /%%\s*\{|^\s*---/.test(source)) continue
-    mount(block, root, draftLength, view)
+    const pre = block.parentElement!
+    const box = document.createElement('div')
+    box.className = 'ink-diagram'
+    box.contentEditable = 'false'
+    if (pre.dataset.line) box.dataset.line = pre.dataset.line
+    pre.removeAttribute('data-line')
+    pre.replaceWith(box)
+    box.append(pre)
+    observeMedia(box, host, printing, (active, dispose) => {
+      box.classList.toggle('active', active)
+      const frame = frames.get(box)
+      if (!active) frame?.hide(dispose)
+      else if (frame) frame.draw()
+      else mount(box, root, draftLength, view)
+    })
   }
 }

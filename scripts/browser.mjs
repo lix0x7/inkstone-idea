@@ -1,3 +1,5 @@
+import { testPreview } from './preview.mjs'
+import { testLazy } from './lazy.mjs'
 import { testGraphs } from './graphs.mjs'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
@@ -215,7 +217,34 @@ try {
   await page.locator('article h2').nth(2).dblclick()
   assert.equal(await pos(), 36)
   await mode('write')
+  await testPreview(page, init, mode)
+  await testLazy(page, init, mode)
   await testGraphs(page, init, mode)
+  // 睡眠回执不带文档、DOM 或图片。恢复滚动需要等第一帧布局完成。
+  await mode('source')
+  const reading = await page.evaluate(async () => {
+    const text = '正文与选区\n'.repeat(160)
+    const start = { type: 'init', text, accepted: 0, generation: 0, dark: false, readonly: false }
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    let response
+    window.hostPost = (m) => (response = m)
+    window.receive(start)
+    await frame()
+    inkView.dispatch({ selection: { anchor: 150, head: 123 } })
+    inkView.scrollDOM.scrollTop = 260
+    await frame()
+    window.receive({ type: 'sleep', ticket: 5 })
+    const snapshot = JSON.parse(JSON.stringify(response))
+    window.receive({ ...start, reading: snapshot.reading })
+    await frame()
+    delete window.hostPost
+    const { anchor, head } = inkView.state.selection.main
+    return { snapshot, anchor, head, y: inkView.scrollDOM.scrollTop }
+  })
+  assert.equal(reading.snapshot.ticket, 5)
+  assert.ok(!JSON.stringify(reading.snapshot).includes('正文与选区'))
+  assert.deepEqual([reading.anchor, reading.head, reading.y], [150, 123, 260])
+  await mode('write')
   // 全局通知只改变侧栏，不能触发编辑或反向覆盖其他标签的偏好。
   const outline = await page.evaluate(async () => {
     const sent = []
@@ -272,6 +301,8 @@ try {
   })
   assert.equal(await content(), 'localbefore\n')
   assert.ok(await page.isVisible('#conflict'))
+  await page.evaluate(() => window.receive({ type: 'sleep', ticket: 6 }))
+  assert.equal(await page.evaluate(() => window.sent.some((m) => m.type === 'sleep')), false)
   await page.click('[data-act=reload]')
   assert.equal(await content(), 'remote')
   await page.evaluate(() => delete window.hostPost)

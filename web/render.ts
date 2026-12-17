@@ -1,4 +1,4 @@
-import MarkdownIt from 'markdown-it'
+import MarkdownIt, { type Env } from 'markdown-it'
 import footnote from 'markdown-it-footnote'
 import tasks from 'markdown-it-task-lists'
 import deflist from 'markdown-it-deflist'
@@ -281,7 +281,7 @@ const attrs =
   )
 
 // 利用惰性模板阻止净化前的远程图片请求。公式在净化后由受限 KaTeX 输出。
-function clean(html: string): string {
+function clean(html: string, lazy: boolean): string {
   if (!html.includes('<')) return html
   const template = document.createElement('template')
   template.innerHTML = html
@@ -293,6 +293,13 @@ function clean(html: string): string {
     RETURN_DOM_FRAGMENT: true
   })
   if (!fragment) return escape(html)
+  // 复制 HTML 时保留 data URI，插入编辑器时延迟到进入视口再解码。
+  if (lazy) {
+    for (const img of fragment.querySelectorAll('img[src]')) {
+      img.setAttribute('data-inline', img.getAttribute('src')!)
+      img.removeAttribute('src')
+    }
+  }
   for (const formula of fragment.querySelectorAll<HTMLElement>('.ink-formula')) {
     const tex = formula.textContent || ''
     if (tex.length <= 12000) {
@@ -338,17 +345,7 @@ function clean(html: string): string {
   const counts = new Map<string, number>()
   for (const heading of fragment.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
     const title = heading.textContent || ''
-    const slug = title
-      .trim()
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}_\s-]/gu, '')
-      .replace(/\s+/g, '-')
-    const base = 'ink-h-' + slug
-    let id = base
-    let i = counts.get(base) || 0
-    while (counts.has(id)) id = base + '-' + ++i
-    counts.set(base, i)
-    counts.set(id, 0)
+    const id = headingId(title, counts)
     heading.id = id
     if (outline) {
       const item = document.createElement('a')
@@ -362,12 +359,61 @@ function clean(html: string): string {
   return template.innerHTML
 }
 
-export function render(source: string): string {
-  return clean(md.render(source))
+function headingId(title: string, counts: Map<string, number>) {
+  const slug = title
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_\s-]/gu, '')
+    .replace(/\s+/g, '-')
+  const base = 'ink-h-' + slug
+  let id = base
+  let i = counts.get(base) || 0
+  while (counts.has(id)) id = base + '-' + ++i
+  counts.set(base, i)
+  counts.set(id, 0)
+  return id
 }
 
-export function inline(source: string): string {
-  return clean(md.renderInline(source))
+// 分屏只记录顶层块的行号，不长期保存语法树。跨块的引用、脚注和未闭合 HTML 需一起净化。
+export function previewIndex(source: string) {
+  const whole = { lines: [1], headings: new Map<number, string>() }
+  if (/\[\^|\^\[/.test(source)) return whole
+  const tokens: ReturnType<typeof md.parse> = []
+  const env: Env = {}
+  md.block.parse(source, md, env, tokens)
+  if (env.references) return whole
+  const lines: number[] = []
+  const headings = new Map<number, string>()
+  const counts = new Map<string, number>()
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t.type === 'contents') return whole
+    if (t.type === 'html_block') {
+      const closed = /^\s*<(\w+)\b[^>]*>([\s\S]*)<\/\1>\s*$/i.exec(t.content)
+      if (!closed || new RegExp('<' + closed[1] + '\\b', 'i').test(closed[2])) return whole
+    }
+    if (!t.map || t.nesting < 0 || t.type === 'inline') continue
+    const line = t.map[0] + 1
+    if (!t.level) lines.push(line)
+    if (t.type === 'heading_open') {
+      let title = tokens[i + 1].content
+      if (/[\\`*_~$&<>[\]^=]|:[\w+-]+:/.test(title)) {
+        const template = document.createElement('template')
+        template.innerHTML = inline(title, true)
+        title = template.content.textContent || ''
+      }
+      headings.set(line, headingId(title, counts))
+    }
+  }
+  return { lines, headings }
+}
+
+export function render(source: string, lazy = false): string {
+  return clean(md.render(source), lazy)
+}
+
+export function inline(source: string, lazy = false): string {
+  return clean(md.renderInline(source), lazy)
 }
 
 export { hydrate } from './graphs'

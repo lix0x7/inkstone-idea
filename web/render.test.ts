@@ -194,3 +194,40 @@ test('HTML 容器中的 Markdown、公式与合并表格保留层次，不解释
   assert.equal(document.querySelector('code')?.textContent, '**x**')
   assert.equal(document.querySelector('td em'), null)
 })
+
+test('分屏索引保留段落边界和重复标题，跨块语义交给完整渲染', async () => {
+  const { previewIndex } = await import('./render')
+  const source = [
+    '# 标题',
+    '',
+    '## **标题**',
+    '',
+    '- 第一项',
+    '  - 子项',
+    '',
+    '- 第二项',
+    '',
+    '```txt',
+    '# 围栏中的标题',
+    '```',
+    '',
+    '| 甲 | 乙 |',
+    '| --- | --- |',
+    '| 1 | 2 |'
+  ].join('\n')
+  const index = previewIndex(source)
+  assert.deepEqual(index.lines, [1, 3, 5, 10, 14])
+  document.body.innerHTML = render(source)
+  assert.deepEqual(
+    [...index.headings.values()],
+    [...document.querySelectorAll('h1,h2')].map((h) => h.id)
+  )
+  for (const text of [
+    '[toc]\n\n## 跨块标题',
+    '[外链][地址]\n\n[地址]: https://example.org',
+    '引用[^1]\n\n[^1]: 脚注',
+    '<details><summary>示例</summary>\n\n**内容**\n\n</details>',
+    '<div><div>未闭合</div>\n\n**仍在外层容器里**'
+  ])
+    assert.deepEqual(previewIndex(text).lines, [1])
+})

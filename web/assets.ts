@@ -18,6 +18,7 @@ function notice(text: string) {
 class Transfers {
   queue: Pending[] = []
   timer = 0
+  reader?: FileReader
   constructor(readonly view: EditorView) {}
 
   update(u: ViewUpdate) {
@@ -40,7 +41,10 @@ class Transfers {
       notice('文档已更改，已取消图片插入')
       return
     }
-    const reader = new FileReader()
+    const reader = (this.reader = new FileReader())
+    reader.onloadend = () => {
+      if (this.reader === reader) this.reader = undefined
+    }
     this.timer = window.setTimeout(() => this.finish(pending.id, ''), 30000)
     reader.onerror = () => this.finish(pending.id, '')
     reader.onload = () => {
@@ -82,6 +86,7 @@ class Transfers {
 
   destroy() {
     this.queue.length = 0
+    this.reader?.abort()
     window.clearTimeout(this.timer)
   }
 }
@@ -121,4 +126,8 @@ export const assets: Extension = [
 
 export function attached(view: EditorView, id: string, path: string) {
   view.plugin(transfers)?.finish(id, path)
+}
+
+export function hasTransfers(view: EditorView) {
+  return !!view.plugin(transfers)?.queue.length
 }

@@ -1,4 +1,4 @@
-import { EditorState, Compartment, Transaction, Prec } from '@codemirror/state'
+import { EditorSelection, EditorState, Compartment, Transaction, Prec } from '@codemirror/state'
 import {
   EditorView,
   keymap,
@@ -65,12 +65,12 @@ import {
   BookOpen,
   Printer
 } from 'lucide'
-import { assets, attached } from './assets'
-import { syncScroll } from './split'
+import { assets, attached, hasTransfers } from './assets'
+import { syncScroll, clearPreview, updatePreview } from './split'
 import { editing, format, tableAt } from './commands'
-import { liveMode, enhance } from './live'
+import { liveMode, resetMedia, loadedImage, mediaReady } from './live'
 import { render } from './render'
-import { mapGraphs, refreshGraphs, resetGraphs } from './graphs'
+import { mapGraphs, refreshGraphs, saveGraphPositions, restoreGraphPositions, type GraphPositions } from './graphs'
 import 'katex/dist/katex.min.css'
 import '@radix-ui/colors/slate.css'
 import '@radix-ui/colors/slate-dark.css'
@@ -91,7 +91,18 @@ import './style.css'
 import './graphs.css'
 import './graph-viewer.css'
 
+type Reading = {
+  graphs: GraphPositions
+  mode: string
+  selection: ReturnType<EditorSelection['toJSON']>
+  scroll: number
+  outline: number
+  preview: number
+}
+
 type Message = {
+  ticket: number
+  reading?: Reading
   id: string
   prefs?: string
   outline?: boolean
@@ -291,7 +302,7 @@ function refreshBar() {
   else place(bar, p.left - bar.childElementCount * 15, p.top, true)
 }
 
-function setMode(next: string) {
+function setMode(next: string, initial = false, printing = false) {
   if (view.composing) return
   bar.hidden = true
   mode = next
@@ -301,28 +312,16 @@ function setMode(next: string) {
     .forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.mode === mode)))
   const raw = mode === 'source' || mode === 'split'
   article.hidden = mode !== 'split'
-  const scroll = view.scrollSnapshot()
   view.dispatch({
     effects: [
       parser.reconfigure(large && raw ? [] : syntax),
       layout.reconfigure(raw ? [lineNumbers(), foldGutter()] : liveMode(mode === 'live')),
-      scroll
+      ...(initial ? [] : [view.scrollSnapshot()])
     ]
   })
-  if (mode === 'split') preview()
-  else article.replaceChildren()
+  if (mode === 'split') updatePreview(view, article, printing)
+  else clearPreview(article)
   view.requestMeasure()
-}
-function preview() {
-  if (mode !== 'split') return
-  if (view.state.doc.length > 1500000) {
-    article.textContent = '文档过大，请使用书写或源码模式。'
-    return
-  }
-  const top = article.scrollTop
-  article.innerHTML = render(view.state.doc.toString())
-  enhance(article, view)
-  article.scrollTop = top
 }
 function jump(anchor: number) {
   view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
@@ -336,7 +335,10 @@ function toc(visible = !outline.hidden) {
   }
   $('[data-act="outline"]').setAttribute('aria-pressed', String(visible))
   outline.onscroll = null
-  if (!visible) return
+  if (!visible) {
+    outline.replaceChildren()
+    return
+  }
   const doc = view.state.doc
   const headings: number[] = []
   const heading = /^ {0,3}(#{1,6})\s+(.+)/
@@ -391,10 +393,10 @@ function details(visible = !outline.hidden) {
     $('#counter').textContent = count.toLocaleString() + ' 字　' + Math.max(1, Math.ceil(count / 400)) + ' 分钟'
   } else $('#counter').textContent = view.state.doc.lines.toLocaleString() + ' 行'
   toc(visible)
-  preview()
+  if (mode === 'split') updatePreview(view, article)
 }
 
-function action(key: string) {
+async function action(key: string) {
   const start = slash
   slash = -1
   menu.hidden = bar.hidden = true
@@ -434,7 +436,10 @@ function action(key: string) {
     return
   } else if (key === 'print') {
     const previous = mode
-    setMode('split')
+    setMode('split', false, true)
+    const target = view
+    await mediaReady()
+    if (view !== target || mode !== 'split') return
     window.print()
     setMode(previous)
   } else if (options.includes(key)) {
@@ -539,7 +544,8 @@ document.addEventListener(
 
 // IDE 模式只有一份撤销历史。独立浏览器回归测试使用 CodeMirror 的历史记录。
 function init(m: Message) {
-  resetGraphs()
+  clearPreview(article)
+  resetMedia()
   if (view) view.destroy()
   clearTimeout(timer)
   cancelAnimationFrame(paint)
@@ -548,7 +554,10 @@ function init(m: Message) {
   large = m.text.length > 500000
   document.body.classList.toggle('dark', m.dark)
   if (m.prefs) options.slice(0, 5).forEach((k, i) => document.body.classList.toggle(k, m.prefs![i] === '1'))
-  if (large) mode = 'source'
+  if (m.reading) {
+    mode = m.reading.mode
+    restoreGraphPositions(m.reading.graphs)
+  } else if (large) mode = 'source'
   const hostKeys = ['Mod-z', 'Mod-Shift-z', 'Mod-y', 'Mod-s'].map((key, i) => ({
     key,
     run: () => {
@@ -639,15 +648,50 @@ function init(m: Message) {
       ]
     })
   })
-  setMode(mode)
+  setMode(mode, true)
   details(m.type === 'init' ? (m.outline ?? false) : !outline.hidden)
   const title = mode === 'write' && m.text.match(/^#{1,6} /)
-  view.dispatch({ selection: { anchor: title ? title[0].length : 0 } })
+  const reading = m.reading
+  const selection = reading && EditorSelection.fromJSON(reading.selection)
+  view.dispatch({
+    selection:
+      selection && selection.ranges.every((r) => r.to <= m.text.length)
+        ? selection
+        : { anchor: title ? title[0].length : 0 }
+  })
   view.focus()
   syncScroll(view, article)
+  if (reading) {
+    const target = view
+    requestAnimationFrame(() => {
+      if (view !== target) return
+      target.scrollDOM.scrollTop = reading.scroll
+      outline.scrollTop = reading.outline
+      article.scrollTop = reading.preview
+    })
+  }
+}
+
+// 休眠只回传轻量阅读状态，输入法、图片写入和冲突草稿尚未完成时保留原页面。
+function sleep(m: Message) {
+  if (pending) return
+  if (view.composing || hasTransfers(view)) {
+    window.setTimeout(() => sleep(m), 250)
+    return
+  }
+  const reading: Reading = {
+    graphs: saveGraphPositions(),
+    mode,
+    selection: view.state.selection.toJSON(),
+    scroll: view.scrollDOM.scrollTop,
+    outline: outline.scrollTop,
+    preview: article.scrollTop
+  }
+  window.hostPost?.({ type: 'sleep', ticket: m.ticket, seq, reading })
 }
 
 window.receive = (m) => {
+  if (m.type === 'sleep') return sleep(m)
   if (m.type === 'init') {
     init(m)
     return
@@ -660,10 +704,7 @@ window.receive = (m) => {
     attached(view, m.id, m.path)
     return
   }
-  if (m.type === 'image') {
-    for (const img of document.querySelectorAll<HTMLImageElement>('img[data-local]'))
-      if (img.dataset.local === m.path) img.src = m.data
-  }
+  if (m.type === 'image') return loadedImage(m.id, m.data)
   if (m.type !== 'sync') return
   // 在尚未确认的本地输入与宿主版本冲突时保留草稿，禁止旧补丁覆盖新文件。
   if (pending || m.accepted !== seq) {
@@ -690,4 +731,7 @@ window.receive = (m) => {
     effects: writable.reconfigure(EditorState.readOnly.of(m.readonly))
   })
 }
-window.hostPost?.({ type: 'ready' })
+window.addEventListener('pagehide', () => {
+  clearPreview(article)
+  resetMedia()
+})

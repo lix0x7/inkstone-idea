@@ -3,17 +3,26 @@ import { Decoration, EditorView, WidgetType, ViewPlugin, type DecorationSet } fr
 import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { render, inline, hydrate } from './render'
+import { graphsReady, resetGraphs } from './graphs'
+import { imagesReady, loadImages, releaseMedia, resetImages } from './media'
+export { loadedImage } from './media'
 
-export function enhance(root: HTMLElement, view: EditorView) {
-  hydrate(root, view)
-  for (const image of root.querySelectorAll<HTMLImageElement>('img[data-local]')) {
-    try {
-      image.dataset.local = decodeURIComponent(image.dataset.local!)
-      window.hostPost?.({ type: 'image', path: image.dataset.local })
-    } catch {
-      image.title = '图片路径无效'
-    }
-  }
+export function enhance(root: HTMLElement, view: EditorView, printing = false) {
+  hydrate(root, view, 0, printing)
+  loadImages(root, root.closest('article') || view.scrollDOM, printing)
+}
+
+export function resetMedia() {
+  resetImages()
+  resetGraphs()
+}
+
+export async function mediaReady() {
+  const article = document.querySelector('article')!
+  await Promise.all([graphsReady(), imagesReady()])
+  await Promise.allSettled(
+    Array.from(article.querySelectorAll<HTMLImageElement>('img[src]'), (img) => img.decode())
+  )
 }
 
 class Preview extends WidgetType {
@@ -27,10 +36,13 @@ class Preview extends WidgetType {
   eq(other: Preview) {
     return other.source === this.source && this.block === other.block && this.kind === other.kind
   }
+  destroy(el: HTMLElement) {
+    releaseMedia(el)
+  }
   toDOM(view: EditorView) {
     const el = document.createElement(this.block ? 'div' : 'span')
     el.className = 'prose widget ' + this.kind
-    const html = (this.block ? render : inline)(this.source)
+    const html = (this.block ? render : inline)(this.source, true)
     if (html.trim()) el.innerHTML = html
     else el.textContent = this.source
     if (this.kind === 'graph-draft') {

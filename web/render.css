@@ -5,6 +5,12 @@
   overflow-wrap: anywhere;
 }
 /* 书写、实时和分屏预览共用标题字阶。只有预览通过外边距控制段落间距。 */
+.preview-page {
+  display: flow-root;
+}
+.preview-block {
+  display: contents;
+}
 .cm-line.heading,
 .prose :where(h1, h2, h3, h4, h5, h6) {
   font-weight: 600;
@@ -38,10 +44,12 @@
   margin: 0 0 16px;
 }
 .prose > :first-child,
+.preview-page:first-child > .preview-block:first-child > :first-child,
 .prose :where(blockquote, li, dd) > :first-child {
   margin-block-start: 0;
 }
 .prose > :last-child,
+.preview-page:last-child > .preview-block:last-child > :last-child,
 .prose :where(blockquote, li, dd) > :last-child {
   margin-block-end: 0;
 }

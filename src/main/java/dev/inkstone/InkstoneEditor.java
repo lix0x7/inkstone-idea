@@ -19,12 +19,12 @@ import com.intellij.ui.jcef.*;
 import com.intellij.util.messages.Topic;
 import org.jetbrains.annotations.NotNull;
 import javax.swing.*;
+import java.awt.BorderLayout;
+import java.awt.event.HierarchyEvent;
 import java.beans.*;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 
 final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor {
     private static final Logger LOG = Logger.getInstance(InkstoneEditor.class);
@@ -37,8 +37,13 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     private static final Topic<Runnable> OUTLINE_CHANGED =
         Topic.create(OUTLINE, Runnable.class, Topic.BroadcastDirection.NONE);
     private final PropertyChangeSupport events = new PropertyChangeSupport(this);
-    private final JBCefBrowser browser = new JBCefBrowser();
-    private final JBCefJSQuery bridge = JBCefJSQuery.create((JBCefBrowserBase) browser);
+    private final JPanel panel = new JPanel(new BorderLayout());
+    private volatile JBCefBrowser browser;
+    private JBCefJSQuery bridge;
+    private JsonObject reading;
+    private int visibility;
+    private static long lastActivation;
+    private final javax.swing.Timer activation = new javax.swing.Timer(80, event -> openBrowser());
     private boolean writing, ready, lastModified;
     private volatile boolean closed;
     private int generation, accepted;
@@ -54,18 +59,11 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             if (!closed && file.isValid()) send("attached", "id", id, "path", path);
         });
         lastModified = isModified();
-        browser.disableNavigation();
-        bridge.addHandler(raw -> {
-            try {
-                JsonObject message = JsonParser.parseString(raw).getAsJsonObject();
-                synchronized (inbox) {
-                    if (inbox.isEmpty()) later(this::drain);
-                    inbox.addLast(message);
-                }
-            } catch (RuntimeException e) {
-                LOG.warn("Invalid Inkstone editor message", e);
-            }
-            return null;
+        // 只为实际展示的分栏创建浏览器。切到原生编辑器、关闭分栏同样会触发隐藏。
+        panel.setFocusable(true);
+        activation.setRepeats(false);
+        panel.addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) later(this::visibilityChanged);
         });
         // IDE 撤销、其他编辑器和外部文件刷新都使旧页面版本失效。
         doc.addDocumentListener(new DocumentListener() {
@@ -91,15 +89,65 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
         connection.subscribe(OUTLINE_CHANGED, () -> {
             if (ready && !closed) send("outline", "visible", PropertiesComponent.getInstance().getBoolean(OUTLINE, false));
         });
-        String channel = bridge.inject("JSON.stringify(message)");
-        CompletableFuture.supplyAsync(() -> {
-            try (InputStream page = getClass().getResourceAsStream("/inkstone.html")) {
-                return new String(Objects.requireNonNull(page).readAllBytes(), StandardCharsets.UTF_8)
-                    .replace("INKSTONE_NONCE", UUID.randomUUID().toString())
-                    .replace("/*INKSTONE_BRIDGE*/", "window.hostPost = message => {" + channel + "};");
-            } catch (IOException e) { throw new UncheckedIOException(e); }
-        }).thenAccept(page -> later(() -> browser.loadHTML(page)))
-          .exceptionally(error -> { LOG.warn("Cannot open Inkstone", error); return null; });
+    }
+
+    private void visibilityChanged() {
+        visibility++;
+        activation.stop();
+        if (!panel.isShowing()) {
+            if (ready) send("sleep", "ticket", visibility);
+            else releaseBrowser();
+            return;
+        }
+        if (browser != null) return;
+        // 连续切换时跳过一闪而过的标签，正常打开与切回不增加等待。
+        long now = System.nanoTime();
+        if (now - lastActivation < 180_000_000L) activation.start();
+        else openBrowser();
+        lastActivation = now;
+    }
+
+    private void openBrowser() {
+        if (closed || !panel.isShowing() || browser != null) return;
+        JBCefBrowser current = new JBCefBrowser();
+        browser = current;
+        current.disableNavigation();
+        bridge = JBCefJSQuery.create((JBCefBrowserBase) current);
+        bridge.addHandler(raw -> {
+            try {
+                JsonObject message = JsonParser.parseString(raw).getAsJsonObject();
+                synchronized (inbox) {
+                    if (browser != current || closed) return null;
+                    if (inbox.isEmpty()) later(this::drain);
+                    inbox.addLast(message);
+                }
+            } catch (RuntimeException e) {
+                LOG.warn("Invalid Inkstone editor message", e);
+            }
+            return null;
+        });
+        InkstonePage.acquire(current, bridge).thenAccept(page -> later(() -> {
+            if (browser == current) current.loadHTML(page);
+        })).exceptionally(error -> { LOG.warn("Cannot open Inkstone", error); return null; });
+        panel.add(current.getComponent(), BorderLayout.CENTER);
+        panel.revalidate();
+        if (panel.isFocusOwner()) current.getComponent().requestFocusInWindow();
+    }
+
+    private void releaseBrowser() {
+        JBCefBrowser current = browser;
+        if (current == null) return;
+        synchronized (inbox) {
+            browser = null;
+            inbox.clear();
+        }
+        ready = false;
+        group = null;
+        panel.remove(current.getComponent());
+        InkstonePage.release(current);
+        Disposer.dispose(bridge);
+        bridge = null;
+        Disposer.dispose(current);
     }
 
     private void later(Runnable task) {
@@ -115,12 +163,14 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     }
 
     private void send(String type, Object... fields) {
+        if (browser == null) return;
         JsonObject data = new JsonObject();
         data.addProperty("type", type);
         for (int i = 0; i < fields.length; i += 2) {
             String key = (String) fields[i];
             Object value = fields[i+1];
-            if (value instanceof Number n) data.addProperty(key, n);
+            if (value instanceof JsonElement json) data.add(key, json);
+            else if (value instanceof Number n) data.addProperty(key, n);
             else if (value instanceof Boolean b) data.addProperty(key, b);
             else data.addProperty(key, (String) value);
         }
@@ -128,7 +178,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     }
 
     private void snapshot(String type) {
-        send(type, "text", doc.getText(), "generation", generation, "accepted", accepted,
+        send(type, "text", doc.getText(), "reading", "init".equals(type) ? reading : null, "generation", generation, "accepted", accepted,
             "prefs", PropertiesComponent.getInstance().getValue(PREFS, ""),
             "outline", PropertiesComponent.getInstance().getBoolean(OUTLINE, false),
             "dark", !com.intellij.ui.JBColor.isBright(), "readonly", !doc.isWritable() || !file.isWritable(), "name", file.getName());
@@ -138,6 +188,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     private void drain() {
         JsonObject first;
         synchronized (inbox) {
+            if (inbox.isEmpty()) return;
             first = inbox.removeFirst();
             if (!inbox.isEmpty() && isInsertion(first)) {
                 JsonArray change = first.getAsJsonArray("changes").get(0).getAsJsonArray();
@@ -176,6 +227,14 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             case "ready" -> {
                 ready = true;
                 snapshot("init");
+                if (!panel.isShowing()) send("sleep", "ticket", visibility);
+            }
+            // 休眠回执与编辑共用 FIFO。仅当当前页面的全部输入都已写入 IDE 后才能释放。
+            case "sleep" -> {
+                if (panel.isShowing() || message.get("ticket").getAsInt() != visibility) return;
+                if (message.get("seq").getAsInt() != accepted) return;
+                reading = message.getAsJsonObject("reading");
+                releaseBrowser();
             }
             case "edit" -> apply(message);
             case "attach" -> attachments.save(message);
@@ -203,7 +262,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
                 if (type.equals("undo") && manager.isUndoAvailable(this)) manager.undo(this);
                 if (type.equals("redo") && manager.isRedoAvailable(this)) manager.redo(this);
             }
-            case "image" -> image(message.get("path").getAsString());
+            case "image" -> image(message.get("id").getAsString(), message.get("path").getAsString());
             case "open" -> {
                 String href = message.get("href").getAsString();
                 if (href.matches("(?i)https?://.*")) BrowserUtil.browse(href);
@@ -271,24 +330,30 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
         return real.startsWith(root) && Files.isRegularFile(real) ? real : null;
     }
 
-    private void image(String path) {
+    private void image(String id, String path) {
+        JBCefBrowser owner = browser;
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (browser != owner) return;
+            String data = "";
             try {
-                if (!path.matches("(?i).+\\.(png|jpe?g|gif|webp|avif)")) return;
-                Path image = resolve(path);
-                if (image == null || Files.size(image) > 8_388_608) return;
-                String ext = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-                String data = "data:image/" + (ext.equals("jpg") ? "jpeg" : ext)
-                    + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(image));
-                later(() -> send("image", "path", path, "data", data));
+                if (path.matches("(?i).+\\.(png|jpe?g|gif|webp|avif)")) {
+                    Path image = resolve(path);
+                    if (image != null && Files.size(image) <= 8_388_608) {
+                        String ext = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                        data = "data:image/" + (ext.equals("jpg") ? "jpeg" : ext)
+                            + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(image));
+                    }
+                }
             } catch (IOException | InvalidPathException e) { LOG.debug("Unavailable Markdown image", e); }
+            String result = data;
+            later(() -> { if (browser == owner) send("image", "id", id, "data", result); });
         });
     }
 
     @Override public @NotNull Document[] getDocuments() { return new Document[]{doc}; }
     @Override public @NotNull VirtualFile getFile() { return file; }
-    @Override public @NotNull JComponent getComponent() { return browser.getComponent(); }
-    @Override public JComponent getPreferredFocusedComponent() { return getComponent(); }
+    @Override public @NotNull JComponent getComponent() { return panel; }
+    @Override public JComponent getPreferredFocusedComponent() { return browser == null ? panel : browser.getComponent(); }
     @Override public @NotNull String getName() { return "Inkstone"; }
     @Override public void setState(@NotNull FileEditorState state) {}
     @Override public boolean isModified() { return FileDocumentManager.getInstance().isDocumentUnsaved(doc); }
@@ -297,7 +362,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     @Override public void removePropertyChangeListener(@NotNull PropertyChangeListener l) { events.removePropertyChangeListener(l); }
     @Override public void dispose() {
         closed = true;
-        Disposer.dispose(bridge);
-        Disposer.dispose(browser);
+        activation.stop();
+        releaseBrowser();
     }
 }
