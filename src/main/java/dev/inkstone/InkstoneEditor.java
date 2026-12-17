@@ -5,6 +5,7 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.command.undo.BasicUndoableAction;
 import com.intellij.openapi.command.undo.UndoManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
@@ -24,6 +25,7 @@ import java.awt.BorderLayout;
 import java.awt.event.HierarchyEvent;
 import java.beans.*;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.nio.file.*;
 import java.util.*;
 
@@ -42,6 +44,8 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     private volatile JBCefBrowser browser;
     private JBCefJSQuery bridge;
     private JsonObject reading;
+    private JsonObject restoredSelection;
+    private int restoredLength;
     private int visibility;
     private static long lastActivation;
     private final javax.swing.Timer activation = new javax.swing.Timer(80, event -> openBrowser());
@@ -179,7 +183,11 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
     }
 
     private void snapshot(String type) {
+        JsonObject selection = restoredLength == doc.getTextLength() ? restoredSelection : null;
+        restoredSelection = null;
+        if (selection != null && reading != null && "init".equals(type)) reading.add("selection", selection);
         send(type, "text", doc.getText(), "reading", "init".equals(type) ? reading : null, "generation", generation, "accepted", accepted,
+            "selection", selection,
             "prefs", PropertiesComponent.getInstance().getValue(PREFS, ""),
             "outline", PropertiesComponent.getInstance().getBoolean(OUTLINE, false),
             "dark", !com.intellij.ui.JBColor.isBright(), "readonly", !doc.isWritable() || !file.isWritable(), "name", file.getName());
@@ -282,6 +290,31 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
         }
     }
 
+    // 选区跟随同一个 IDE 命令撤销和重做。正文由 IDE 恢复，历史记录不持有编辑器和浏览器。
+    private static final class FormatSelection extends BasicUndoableAction {
+        private final WeakReference<InkstoneEditor> owner;
+        private final JsonObject selections;
+        private final int before, after;
+
+        FormatSelection(InkstoneEditor editor, JsonObject selections, int before) {
+            super(editor.doc);
+            owner = new WeakReference<>(editor);
+            this.selections = selections;
+            this.before = before;
+            after = editor.doc.getTextLength();
+        }
+
+        @Override public void undo() { restore("before", before); }
+        @Override public void redo() { restore("after", after); }
+
+        private void restore(String key, int length) {
+            InkstoneEditor editor = owner.get();
+            if (editor == null || editor.closed) return;
+            editor.restoredSelection = selections.getAsJsonObject(key);
+            editor.restoredLength = length;
+        }
+    }
+
     // 同一事务的位置均基于修改前的文档，先完整校验，再从后向前应用。
     private void apply(JsonObject message) {
         int seq = message.get("seq").getAsInt();
@@ -311,6 +344,10 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
                 for (int i = changes.size() - 1; i >= 0; i--) {
                     JsonArray change = changes.get(i).getAsJsonArray();
                     doc.replaceString(change.get(0).getAsInt(), change.get(1).getAsInt(), change.get(2).getAsString());
+                }
+                if (message.has("format")) {
+                    UndoManager.getInstance(project).undoableActionPerformed(
+                        new FormatSelection(this, message.getAsJsonObject("format"), message.get("length").getAsInt()));
                 }
             });
             accepted = message.has("lastSeq") ? message.get("lastSeq").getAsInt() : seq;

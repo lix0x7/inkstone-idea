@@ -46,6 +46,68 @@ test('行内格式保留中文、emoji、方向和相邻的原生 HTML', () => {
   }
 })
 
+test('再次点格式可跨选区两端的隐藏标记取消格式，保留反向选区', () => {
+  for (const [action, mark] of [
+    ['strike', '~~'],
+    ['highlight', '=='],
+    ['bold', '**'],
+    ['italic', '*'],
+    ['code', '`']
+  ]) {
+    const doc = '前' + mark + '中文🧩' + mark + '后'
+    for (const start of [1, 1 + mark.length]) {
+      for (const end of [doc.length - 1 - mark.length, doc.length - 1]) {
+        const v = editor(doc, end, start)
+        format(v, action)
+        assert.equal(v.state.sliceDoc(), '前中文🧩后')
+        assert.deepEqual(v.state.selection.main.toJSON(), { anchor: 5, head: 1 })
+        assert.ok(undo(v))
+        assert.equal(v.state.sliceDoc(), doc)
+        assert.deepEqual(v.state.selection.main.toJSON(), { anchor: end, head: start })
+        assert.ok(redo(v))
+        assert.equal(v.state.sliceDoc(), '前中文🧩后')
+      }
+    }
+  }
+})
+
+test('任意顺序取消互相嵌套的删除线、高亮和加粗只删对应标记', () => {
+  const v = editor('甲乙', 2, 0)
+  for (const action of ['strike', 'highlight', 'bold']) format(v, action)
+  assert.equal(v.state.sliceDoc(), '~~==**甲乙**==~~')
+  format(v, 'highlight')
+  assert.equal(v.state.sliceDoc(), '~~**甲乙**~~')
+  format(v, 'strike')
+  assert.equal(v.state.sliceDoc(), '**甲乙**')
+  format(v, 'bold')
+  assert.equal(v.state.sliceDoc(), '甲乙')
+  assert.deepEqual(v.state.selection.main.toJSON(), { anchor: 2, head: 0 })
+})
+
+test('代码标记的宽度和补空格不会改变原文的反引号', () => {
+  for (const text of ['`开头', '结尾`', '一``二']) {
+    const v = editor(text, text.length, 0)
+    format(v, 'code')
+    format(v, 'code')
+    assert.equal(v.state.sliceDoc(), text)
+    assert.deepEqual(v.state.selection.main.toJSON(), { anchor: text.length, head: 0 })
+  }
+})
+
+test('格式命令后的继续输入可单独撤销，空选区也能切回原文', () => {
+  for (const action of ['strike', 'highlight']) {
+    const v = editor('甲乙', 1)
+    format(v, action)
+    const marked = v.state.sliceDoc()
+    v.dispatch({ ...v.state.replaceSelection('字'), userEvent: 'input.type' })
+    assert.ok(undo(v))
+    assert.equal(v.state.sliceDoc(), marked)
+    format(v, action)
+    assert.equal(v.state.sliceDoc(), '甲乙')
+    assert.equal(v.state.selection.main.head, 1)
+  }
+})
+
 test('多选区格式一次撤销和重做', () => {
   const v = editor('a b')
   v.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 1), EditorSelection.range(2, 3)]) })

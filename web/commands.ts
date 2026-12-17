@@ -13,6 +13,7 @@ import {
   indentLess,
   indentMore,
   insertNewlineAndIndent,
+  isolateHistory,
   moveLineDown,
   moveLineUp
 } from '@codemirror/commands'
@@ -30,6 +31,11 @@ const marks: Record<string, string> = {
   underline: '<u>',
   code: '`'
 }
+const wrappers = Object.entries(marks).map(([action, left]) => ({
+  action,
+  left,
+  right: action === 'underline' ? '</u>' : left
+}))
 const prefixes: Record<string, string> = {
   quote: '> ',
   h1: '# ',
@@ -61,47 +67,60 @@ function inCode(state: EditorState, blockOnly = false) {
 // 针对每个选区单独修改边界，原有文本不经序列化。
 function decorate(view: EditorView, action: string) {
   const { state } = view
-  const edit = state.changeByRange(({ from, to, anchor, head }) => {
+  const edit = state.changeByRange((range) => {
+    const { from, to, anchor, head } = range
     const selected = state.sliceDoc(from, to)
     let left = marks[action],
       right = action === 'underline' ? '</u>' : left
-    if (action === 'code' && selected.includes('`')) {
-      const ticks = '`'.repeat(Math.max(...(selected.match(/`+/g) || []).map((s) => s.length)) + 1)
-      const pad = /^`|`$/.test(selected) ? ' ' : ''
-      left = ticks + pad
-      right = pad + ticks
-    }
     if (left) {
-      const pair =
-        from >= left.length &&
-        state.sliceDoc(from - left.length, from) === left &&
-        state.sliceDoc(to, to + right.length) === right
-      // **粗体** 的两个星号属于同一个标记，不能将内层星号误当成斜体。
-      const boldOnly =
-        action === 'italic' &&
-        state.sliceDoc(Math.max(from - 3, 0), from).endsWith('**') &&
-        !state.sliceDoc(Math.max(from - 3, 0), from).endsWith('***') &&
-        state.sliceDoc(to, to + 2) === '**'
-      if (pair && !boldOnly) {
-        return {
-          changes: [
-            { from: from - left.length, to: from },
-            { from: to, to: to + right.length }
-          ],
-          range: EditorSelection.range(anchor - left.length, head - left.length)
-        }
+      // 只删目标格式的两个边界，让 CodeMirror 映射原始选区（包括反向选择）。
+      const strip = (a: number, open: number, b: number, close: number) => {
+        const changes = state.changes([
+          { from: a, to: a + open },
+          { from: b - close, to: b }
+        ])
+        return { changes, range: range.map(changes) }
       }
+      if (action === 'code') {
+        const at = syntaxTree(state).resolve(from, 1)
+        const code = at.name === 'CodeMark' ? at.parent : at
+        if (code?.name === 'InlineCode') {
+          const [open, close] = code.getChildren('CodeMark')
+          const pad = /^ (?:`.*|.*`) $/s.test(state.sliceDoc(open.to, close.from)) ? 1 : 0
+          if ((from === open.from || from === open.to + pad) && (to === close.to || to === close.from - pad)) {
+            return strip(open.from, open.to - open.from + pad, close.to, close.to - close.from + pad)
+          }
+        }
+        const ticks = '`'.repeat((selected.match(/`+/g) || []).reduce((n, s) => Math.max(n, s.length), 0) + 1)
+        const pad = /^`|`$/.test(selected) ? ' ' : ''
+        left = ticks + pad
+        right = pad + ticks
+      }
+      // 从正文向外匹配相邻标记，允许先取消外层格式。双星号优先于单星号。
+      let a = from,
+        b = to
+      while (a > 0 && b < state.doc.length) {
+        const before = state.sliceDoc(Math.max(0, a - 3), a)
+        const after = state.sliceDoc(b, b + 4)
+        const pair = wrappers.find((m) => before.endsWith(m.left) && after.startsWith(m.right))
+        if (!pair) break
+        a -= pair.left.length
+        b += pair.right.length
+        if (pair.action === action) return strip(a, pair.left.length, b, pair.right.length)
+      }
+      // 拖选经过隐藏标记时，左右任一端都可能落在标记外侧。
+      const start = selected.startsWith(left) ? from : from - left.length
+      const end = selected.endsWith(right) ? to : to + right.length
       if (
-        selected.length >= left.length + right.length &&
-        selected.startsWith(left) &&
-        selected.endsWith(right) &&
-        !(action === 'italic' && selected.startsWith('**') && !selected.startsWith('***'))
-      ) {
-        return {
-          changes: { from, to, insert: selected.slice(left.length, -right.length) },
-          range: EditorSelection.range(from, to - left.length - right.length)
-        }
-      }
+        (start === from || end === to) &&
+        start >= 0 &&
+        end <= state.doc.length &&
+        end - start >= left.length + right.length &&
+        state.sliceDoc(start, start + left.length) === left &&
+        state.sliceDoc(end - right.length, end) === right &&
+        !state.sliceDoc(start + left.length, end - right.length).includes(left)
+      )
+        return strip(start, left.length, end, right.length)
     } else if (action === 'link' || action === 'image') {
       const start = action === 'image' ? '![' : '['
       const url = /^https?:\/\/\S+$/.test(selected)
@@ -123,7 +142,12 @@ function decorate(view: EditorView, action: string) {
       range: EditorSelection.range(anchor + left.length, head + left.length)
     }
   })
-  view.dispatch({ ...edit, userEvent: 'input.format', scrollIntoView: true })
+  view.dispatch({
+    ...edit,
+    userEvent: 'input.format',
+    annotations: isolateHistory.of('full'),
+    scrollIntoView: true
+  })
   return true
 }
 

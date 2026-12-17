@@ -161,6 +161,40 @@ try {
   assert.equal(await content(), 'a🙂替换乙\n\n\n')
   await key('Meta+z')
   assert.equal(await content(), 'a🙂甲**边界**乙\n\n\n')
+  // 使用悬浮栏真实按钮叠加、取消格式，撤销和重做后只能选中原文，不能带上标记。
+  const original = '前中文🙂后'
+  await init(original)
+  await select(1, 5)
+  for (const [action, expected] of [
+    ['strike', '前~~中文🙂~~后'],
+    ['highlight', '前~~==中文🙂==~~后'],
+    ['strike', '前==中文🙂==后'],
+    ['highlight', original]
+  ]) {
+    await page.locator('#bar [data-act="' + action + '"]').click({ timeout: 3000 })
+    assert.equal(await content(), expected)
+    assert.equal(
+      await page.evaluate(() =>
+        inkView.state.sliceDoc(inkView.state.selection.main.from, inkView.state.selection.main.to)
+      ),
+      '中文🙂'
+    )
+  }
+  await key('Meta+z')
+  assert.equal(await content(), '前==中文🙂==后')
+  await page.locator('button[data-mode=write]').focus()
+  await page.locator('#bar').waitFor({ state: 'hidden', timeout: 2500 })
+  await page.evaluate(() => inkView.focus())
+  await page.locator('#bar').waitFor({ state: 'visible', timeout: 2500 })
+  await key('Meta+Shift+z')
+  assert.equal(await content(), original)
+  // 外部修改没有格式历史，覆盖选区后仍须保持有效的边界和方向。
+  await page.evaluate(() =>
+    window.receive({ type: 'sync', generation: 1, accepted: 0, text: '前新文字后', readonly: false })
+  )
+  assert.deepEqual(await page.evaluate(() => inkView.state.selection.main.toJSON()), { anchor: 1, head: 4 })
+  await page.keyboard.insertText('替换')
+  assert.equal(await content(), '前替换后')
   // 固定种子回放跨块改写，用独立字符串模型核对每个 UTF-16 偏移。
   await init(fixture)
   const random = await page.evaluate(async () => {

@@ -104,6 +104,7 @@ public final class Smoke implements StartupActivity.DumbAware {
         check(js("parseInt(document.querySelector('.graph-scale').value) > 110").getAsBoolean(), "Zoom Mermaid");
         click(".graph-viewer [aria-label=关闭]");
         verify("Viewing a diagram preserves source", original);
+        verifyFormatting(project, original);
 
         // 通过当前 JCEF 实例的输入通道编辑，校验整个文档，包含未知标记和末尾换行。
         int caret = original.indexOf("搜索");
@@ -196,6 +197,61 @@ public final class Smoke implements StartupActivity.DumbAware {
             return result[0];
         });
         app.invokeAndWait(() -> manager.closeFile(file));
+    }
+
+    // 点击真正的悬浮栏按钮，然后交替走页面快捷键和 IDE 撤销栈，核对源码与反向选区。
+    private void verifyFormatting(Project project, String original) throws Exception {
+        var manager = UndoManager.getInstance(project);
+        var app = ApplicationManager.getApplication();
+        String word = "输入关键词";
+        int start = original.indexOf(word);
+        js("inkView.focus();inkView.dispatch({selection:{anchor:" + (start + word.length())
+            + ",head:" + start + "}});true");
+        String struck = original.replace(word, "~~" + word + "~~");
+        String both = original.replace(word, "~~==" + word + "==~~");
+        for (String action : new String[]{"strike", "highlight"}) {
+            String button = "#bar [data-act=" + action + "]";
+            await("Format bar " + action, () -> js("!!document.querySelector('" + button + "')?.offsetWidth").getAsBoolean());
+            click(button);
+            verify(action, action.equals("strike") ? struck : both);
+        }
+        formatKey(false);
+        verify("Shortcut undoes only highlight", struck);
+        checkRange(start + 2, word);
+        app.invokeAndWait(() -> manager.undo(editor));
+        verify("IDE undoes strike", original);
+        checkRange(start, word);
+        formatKey(true);
+        verify("Shortcut redoes only strike", struck);
+        checkRange(start + 2, word);
+        app.invokeAndWait(() -> manager.redo(editor));
+        verify("IDE redoes highlight", both);
+        checkRange(start + 4, word);
+        await("Restored format bar", () -> js("!!document.querySelector('#bar [data-act=strike]')?.offsetWidth").getAsBoolean());
+        click("#bar [data-act=strike]");
+        verify("Remove outer strike only", original.replace(word, "==" + word + "=="));
+        checkRange(start + 2, word);
+        js("inkView.dispatch({selection:{anchor:0}});true");
+        formatKey(false);
+        verify("Restore both strike delimiters in one undo", both);
+        checkRange(start + 4, word);
+        formatKey(false);
+        formatKey(false);
+        verify("Undo both formats", original);
+        checkRange(start, word);
+    }
+
+    private void formatKey(boolean redo) throws Exception {
+        for (String type : new String[]{"rawKeyDown", "keyUp"}) {
+            call("Input.dispatchKeyEvent", "{\"type\":\"" + type + "\",\"code\":\"KeyZ\",\"key\":\""
+                + (redo ? "Z" : "z") + "\",\"windowsVirtualKeyCode\":90,\"modifiers\":" + (redo ? 12 : 4) + "}");
+        }
+    }
+
+    private void checkRange(int start, String word) throws Exception {
+        var actual = js("(()=>{const s=inkView.state.selection.main;return [s.from,s.to,s.head,s.anchor]})()");
+        int end = start + word.length();
+        check(actual.equals(gson.toJsonTree(new int[]{start,end,start,end})), "Reversed selection " + actual);
     }
 
     // 两个真实编辑器共享大纲开关，各自的标题和 Markdown 正文互不影响。

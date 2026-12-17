@@ -110,6 +110,7 @@ type Reading = {
 type Message = {
   ticket: number
   reading?: Reading
+  selection?: Reading['selection']
   id: string
   prefs?: string
   outline?: boolean
@@ -628,6 +629,9 @@ function init(m: Message) {
                 generation,
                 length: u.startState.doc.length,
                 changes,
+                format: u.transactions.some((t) => t.isUserEvent('input.format'))
+                  ? { before: u.startState.selection.toJSON(), after: u.state.selection.toJSON() }
+                  : undefined,
                 typing: u.transactions.every((t) => t.isUserEvent('input.type') || t.isUserEvent('delete.backward'))
               })
             }
@@ -649,7 +653,11 @@ function init(m: Message) {
                 })
             }
           }
-          if (!u.docChanged && !u.selectionSet) return
+          if (!u.docChanged && !u.selectionSet) {
+            // IDE 菜单撤销时焦点可能暂时离开正文，回到原选区后重新显示格式栏。
+            if (u.focusChanged) requestAnimationFrame(refreshBar)
+            return
+          }
           cancelAnimationFrame(paint)
           paint = requestAnimationFrame(() => {
             const sel = view.state.selection.main
@@ -740,9 +748,21 @@ window.receive = (m) => {
     next--
   }
   const changes = view.state.changes({ from, to: end, insert: m.text.slice(from, next) })
+  // 格式撤销需要精确还原正文边界。普通外部替换覆盖整个选区时，两端向内映射会交叉。
+  const current = view.state.selection
+  const selection = m.selection
+    ? EditorSelection.fromJSON(m.selection)
+    : EditorSelection.create(
+        current.ranges.map((range) => {
+          const mapped = range.map(changes, 1)
+          return mapped.from <= mapped.to ? mapped : EditorSelection.range(mapped.head, mapped.anchor)
+        }),
+        current.mainIndex
+      )
   view.dispatch({
     changes,
-    selection: view.state.selection.map(changes, 1),
+    selection,
+    scrollIntoView: !!m.selection,
     annotations: Transaction.userEvent.of('sync'),
     effects: writable.reconfigure(EditorState.readOnly.of(m.readonly))
   })
