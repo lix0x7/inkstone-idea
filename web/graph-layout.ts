@@ -15,6 +15,20 @@ import {
 
 let diagramId = 0
 const fontSize = 16
+const radius = 13
+
+// 在 Radix 的两档文字色之间取深蓝，导出 SVG 时仍使用通用的十六进制色值。
+const blueInk =
+  '#' +
+  [1, 3, 5]
+    .map((i) => {
+      const a = parseInt(blue.blue11.slice(i, i + 2), 16)
+      const b = parseInt(blue.blue12.slice(i, i + 2), 16)
+      return Math.round(0.6 * a + 0.4 * b)
+        .toString(16)
+        .padStart(2, '0')
+    })
+    .join('')
 
 // 图片和导出文件无法继承编辑器的 CSS 变量，直接把 Radix 色值交给 Mermaid。
 function palette(dark: boolean) {
@@ -44,9 +58,18 @@ function palette(dark: boolean) {
     darkMode: dark,
     fontSize: fontSize + 'px',
     background: gray.slate1,
-    primaryColor: accent.teal3,
-    primaryBorderColor: accent.teal8,
-    primaryTextColor: ink,
+    primaryColor: sky.blue3,
+    primaryBorderColor: dark ? sky.blue7 : gray.slate7,
+    primaryTextColor: dark ? sky.blue12 : blueInk,
+    nodeTextColor: dark ? sky.blue12 : blueInk,
+    actorTextColor: dark ? sky.blue12 : blueInk,
+    nodePaddingX: 24,
+    nodePaddingY: 17,
+    radius,
+    arrowheadGap: 7,
+    arrowheadLength: 4,
+    arrowheadWidth: 8,
+    strokeWidth: 0.5,
     secondaryColor: gray.slate2,
     secondaryBorderColor: gray.slate7,
     secondaryTextColor: ink,
@@ -54,7 +77,7 @@ function palette(dark: boolean) {
     tertiaryBorderColor: gray.slate8,
     tertiaryTextColor: ink,
     textColor: ink,
-    lineColor: gray.slate11,
+    lineColor: dark ? gray.slate10 : gray.slate9,
     edgeLabelBackground: gray.slate2,
     noteBkgColor: note.amber3,
     noteBorderColor: note.amber8,
@@ -70,6 +93,30 @@ function palette(dark: boolean) {
   }
 }
 
+// Mermaid 13 的普通矩形和实心箭头没有主题开关。只处理其标准图元，让预览、查看器和导出使用同一份 SVG。
+function styleFlowchart(svg: string, lineColor: string) {
+  const doc = new window.DOMParser().parseFromString(svg, 'image/svg+xml')
+  doc.querySelector('g.nodes')?.setAttribute('font-weight', '500')
+  for (const rect of doc.querySelectorAll('g.node > rect:only-of-type:not([rx]):not([ry])')) {
+    rect.setAttribute('rx', String(radius))
+  }
+  doc.querySelector('g.edgePaths')?.setAttribute('stroke-width', '1')
+  for (const mark of doc.querySelectorAll('g.flowchart-link.edge-thickness-normal > path.marker')) {
+    if (mark.getAttribute('fill') !== lineColor) continue
+    const parts = /^M([\d.,-]+)L([\d.,-]+)L([\d.,-]+)Z$/.exec(mark.getAttribute('d') || '')
+    if (!parts) continue
+    // 从三角形的两个底角画到尖端，并补齐 Mermaid 为箭头预留的线段。
+    const [, tip, left, right] = parts
+    const [x1, y1] = left.split(',').map(Number)
+    const [x2, y2] = right.split(',').map(Number)
+    mark.setAttribute('d', `M${left}L${tip}L${right}M${tip}L${(x1 + x2) / 2},${(y1 + y2) / 2}`)
+    mark.setAttribute('fill', 'none')
+    mark.setAttribute('stroke', lineColor)
+    mark.setAttribute('stroke-linejoin', 'round')
+  }
+  return new window.XMLSerializer().serializeToString(doc.documentElement)
+}
+
 // 让布局引擎按实际字体测量节点。保留用户指定的方向，由外层视口处理超宽图。
 export async function renderGraph(source: string, dark: boolean) {
   const { default: mermaid } = await import('mermaid')
@@ -82,15 +129,21 @@ export async function renderGraph(source: string, dark: boolean) {
       output: { cssVariables: false },
       theme: 'base',
       fontFamily: '-apple-system, PingFang SC, Microsoft YaHei, Arial, sans-serif',
-      flowchart: { minNodeWidth: 24, padding: 9, rankSpacing: 36, nodeSpacing: 28, wrappingWidth: 160 },
+      flowchart: { minNodeWidth: 24, padding: 9, rankSpacing: 40, nodeSpacing: 46, wrappingWidth: 160 },
       state: { minNodeWidth: 40 },
       sequence: { width: 90, height: 44, actorMargin: 36, diagramMarginX: 16 },
       gantt: { fontSize, sectionFontSize: fontSize, barHeight: 24 }
     })
   }
-  const { svg, width, height } = await mermaid.render('inkGraph' + ++diagramId, source, {
-    config: { darkMode: dark, themeVariables: palette(dark) }
+  const themeVariables = palette(dark)
+  const { svg, width, height, diagramType } = await mermaid.render('inkGraph' + ++diagramId, source, {
+    config: { darkMode: dark, themeVariables }
   })
   // Mermaid 13 直接返回 viewBox 的宽高，图的原点可能为负数。
-  return { svg, width, height, fontSize }
+  return {
+    svg: diagramType.startsWith('flowchart') ? styleFlowchart(svg, themeVariables.lineColor) : svg,
+    width,
+    height,
+    fontSize
+  }
 }
