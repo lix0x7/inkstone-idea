@@ -1,7 +1,6 @@
 package dev.inkstone;
 
 import com.intellij.ui.jcef.JBCefBrowser;
-import com.intellij.ui.jcef.JBCefFileSchemeHandlerFactory;
 import com.intellij.ui.jcef.JBCefJSQuery;
 import org.cef.browser.CefBrowser;
 import org.cef.handler.CefLoadHandlerAdapter;
@@ -12,6 +11,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 final class InkstonePage {
+    // 使用随机的虚拟地址，不在磁盘写入页面，且只允许该地址建立编辑器桥接。
+    static final String URL = "file:///inkstone-" + UUID.randomUUID() + ".html";
     private static CompletableFuture<String> page;
     private static int users;
 
@@ -21,7 +22,7 @@ final class InkstonePage {
         browser.getJBCefClient().addLoadHandler(new CefLoadHandlerAdapter() {
             @Override public void onLoadingStateChange(CefBrowser cef, boolean loading, boolean back, boolean forward) {
                 if (loading) return;
-                cef.executeJavaScript("if(location.protocol === 'file:' && window.receive && !window.hostPost) { window.hostPost = message => {"
+                cef.executeJavaScript("if(location.href === '" + URL + "' && window.receive && !window.hostPost) { window.hostPost = message => {"
                     + channel + "}; window.hostPost({type:'ready'}); }", "about:blank", 1);
             }
         }, browser.getCefBrowser());
@@ -36,12 +37,9 @@ final class InkstonePage {
         return page;
     }
 
-    // loadHTML 的弱键可能在关页后继续存活，仅移除当前组件自己的映射。
+    // 在相同虚拟地址覆盖此浏览器的页面，关闭后不再由 JCEF 持有完整的 HTML。
     static void release(JBCefBrowser browser) {
-        var pages = JBCefFileSchemeHandlerFactory.LOADHTML_REQUEST_MAP;
-        synchronized (pages) {
-            pages.remove(browser.getCefBrowser());
-        }
         if (--users == 0) page = null;
+        browser.loadHTML("", URL);
     }
 }

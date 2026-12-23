@@ -132,7 +132,7 @@ final class InkstoneEditor extends UserDataHolderBase implements DocumentsEditor
             return null;
         });
         InkstonePage.acquire(current, bridge).thenAccept(page -> later(() -> {
-            if (browser == current) current.loadHTML(page);
+            if (browser == current) current.loadHTML(page, InkstonePage.URL);
         })).exceptionally(error -> { LOG.warn("Cannot open Inkstone", error); return null; });
         panel.add(current.getComponent(), BorderLayout.CENTER);
         panel.revalidate();

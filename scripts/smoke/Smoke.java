@@ -197,6 +197,41 @@ public final class Smoke implements StartupActivity.DumbAware {
             return result[0];
         });
         app.invokeAndWait(() -> manager.closeFile(file));
+        verifyTabRelease(manager, dir);
+    }
+
+    // 让六个标签逐个完成加载，确保后台标签释放浏览器，最后一个标签关闭后也释放共享页面。
+    private void verifyTabRelease(FileEditorManager manager, Path dir) throws Exception {
+        var app = ApplicationManager.getApplication();
+        var tabs = new FileEditor[6];
+        for (int i = 0; i < tabs.length; i++) {
+            int index = i;
+            String text = "# Note " + i + "\n";
+            var path = Files.writeString(dir.resolve("project/Note" + i + ".md"), text);
+            var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+            app.invokeAndWait(() -> {
+                manager.openFile(file, true);
+                tabs[index] = manager.getSelectedEditor(file);
+                doc = FileDocumentManager.getInstance().getDocument(file);
+            });
+            connect(tabs[i]);
+            verify("Loaded tab " + i, text);
+        }
+        await("Only the visible browser remains across six tabs", () -> {
+            for (int i = 0; i < tabs.length - 1; i++) {
+                if (browserOf(tabs[i]) != null) return false;
+            }
+            return browserOf(tabs[tabs.length - 1]) != null;
+        });
+        app.invokeAndWait(() -> {
+            for (var tab : tabs) manager.closeFile(tab.getFile());
+        });
+        var page = editor.getClass().getClassLoader().loadClass("dev.inkstone.InkstonePage").getDeclaredField("page");
+        page.setAccessible(true);
+        await("Closing all tabs releases browsers and shared HTML", () -> {
+            for (var tab : tabs) if (browserOf(tab) != null) return false;
+            return page.get(null) == null;
+        });
     }
 
     // 点击真正的悬浮栏按钮，然后交替走页面快捷键和 IDE 撤销栈，核对源码与反向选区。

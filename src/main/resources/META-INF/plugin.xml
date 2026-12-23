@@ -1,10 +1,27 @@
-<idea-plugin>
+<idea-plugin url="https://github.com/lix0x7/inkstone-idea">
   <id>dev.inkstone.markdown</id>
   <name>Inkstone Markdown</name>
-  <version>0.3.2</version>
-  <vendor>Inkstone</vendor>
+  <version>1.0.0</version>
+  <vendor url="https://github.com/lix0x7/inkstone-idea" email="lix7@lix7.com">Inkstone</vendor>
   <idea-version since-build="252" until-build="253.*"/>
-  <description><![CDATA[An offline, source-preserving Markdown editor with live typography, tables, mathematics, diagrams and HTML preview.]]></description>
+  <description><![CDATA[
+    Edit Markdown visually and offline, with your original Markdown file as the source.
+    <ul>
+      <li>Write in a formatted document, reveal markup on the current line, or use source and split views.</li>
+      <li>Edit tables in place, paste local images, and navigate headings from the outline.</li>
+      <li>Preview math, sanitized HTML, and Mermaid diagrams. Zoom into a diagram or export it as SVG or PNG.</li>
+    </ul>
+    <p>Open a local Markdown file and select Inkstone. The interface is in Simplified Chinese.
+    A JetBrains Runtime with JCEF is required. Remote images do not load automatically.</p>
+    <p>Inkstone 支持离线编辑 Markdown，可在书写、实时、源码和分屏模式间切换。
+    直接编辑表格，粘贴本地图片，预览公式和 HTML，缩放 Mermaid 图表或导出为 SVG、PNG。</p>
+    <p><a href="https://github.com/lix0x7/inkstone-idea">User guide</a> |
+    <a href="https://github.com/lix0x7/inkstone-idea/issues">Report an issue</a></p>
+  ]]></description>
+  <change-notes><![CDATA[
+    <p>First Marketplace release. Includes visual Markdown editing, synchronized split preview,
+    diagram export, and IDE undo and redo. Inactive tabs release their browser and restore the reading position when reopened.</p>
+  ]]></change-notes>
   <depends>com.intellij.modules.platform</depends>
   <extensions defaultExtensionNs="com.intellij">
     <fileEditorProvider implementation="dev.inkstone.InkstoneProvider" order="first"/>
